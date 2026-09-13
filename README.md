@@ -135,6 +135,75 @@ income: 5000
 - [flex] Dining Out: 150
 ```
 
+### Compensation (take-home equation)
+
+The header shows one equation and computes `income` (take-home) from it:
+
+```
+Gross − Retirement ( % = $ ) − Tax ( % = $ ) + Reimb $ = Take-home
+```
+
+- **Retirement is pre-tax.** The retirement percent is applied to gross; the tax percent is applied to *taxable pay* = gross − retirement.
+- **Reimb** is an optional, non-taxable add-back (mileage, expense reimbursement). It is reset when you create next month's budget.
+- Percents are stored as integer basis points (`2500` = 25.00%). All math is done in whole cents.
+- Click any editable value in the equation to edit it (the tax percent becomes read-only in model mode, see below). The `computed` block is a write-only cache; it is recalculated on every save and ignored on load.
+
+Flat-rate example (synthetic numbers):
+
+```yaml
+---
+type: budget
+month: 2026-02
+income: 695
+compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 2500
+  retirementPercentBps: 1000
+  reimbursement: 20
+  computed:
+    taxableIncome: 900
+    taxAmount: 225
+    retirementAmount: 100
+    takeHome: 695
+---
+```
+
+Retirement = 1000 × 10% = 100 → taxable = 900 → tax = 900 × 25% = 225 → take-home = 900 − 225 + 20 = 695.
+
+#### Optional payroll tax model
+
+If you want the header to reproduce your real withholding instead of a single flat percent, add a `taxModel` block. When it is present the tax % in the header becomes read-only and is derived from the model:
+
+```yaml
+compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 2611
+  retirementPercentBps: 1000
+  reimbursement: 20
+  taxModel:
+    federalRateBps: 2000
+    federalOffset: 50
+    flatRateBps: 1000
+    fixedDeductions: 5
+```
+
+| Field | Applied to | Meaning |
+|-------|-----------|---------|
+| `federalRateBps` | taxable pay | linear withholding rate; `federal = max(0, rate × taxable − federalOffset)` |
+| `federalOffset` | — | dollars subtracted after the rate (may be negative) |
+| `flatRateBps` | full gross | FICA-style flat programs (Social Security, Medicare, state payroll programs) |
+| `fixedDeductions` | — | flat dollars per paycheck folded into the tax term |
+
+`federalRateBps` and `flatRateBps` may carry two decimal places (`912.34` = 9.1234%), unlike the whole-number `taxPercentBps` and `retirementPercentBps`.
+
+With the numbers above: federal = 900 × 20% − 50 = 130, flat = 1000 × 10% = 100, fixed = 5 → tax = 235 (effective 26.11% of taxable) → take-home = 900 − 235 + 20 = 685. `taxPercentBps` is rewritten with the derived effective rate on save; editing it by hand has no effect while `taxModel` exists. The tax model carries forward when you create next month's budget.
+
+#### Migration from older notes
+
+Notes with `compensation.version` 1 or 2 (or no version) applied the tax percent to full gross. On load they are converted to version 3 with a tax percent that preserves the same take-home, and the file is rewritten on your next edit. Because basis points are integers the converted percent can move take-home by a few cents (for example, gross 1000 / tax 25% / retirement 10% becomes `taxPercentBps: 2778` and take-home 649.98 instead of 650). Version 3 notes load as-is.
+
 ### Tags
 
 | Tag | Purpose | Color |

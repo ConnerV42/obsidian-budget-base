@@ -156,15 +156,16 @@ describe('serializeBudgetMarkdown', () => {
       paycheckDate: '2026-02-15',
       income: 0,
       compensation: {
-        version: 2,
-        gross: 8000,
-        taxPercentBps: 2275,
-        retirementPercentBps: 1600
+        version: 3,
+        gross: 1000,
+        taxPercentBps: 2500,
+        retirementPercentBps: 1000,
+        reimbursement: 20
       },
       categories: [
         {
           name: 'Items',
-          items: [{ tag: 'bill', name: 'Rent', amount: 1200 }]
+          items: [{ tag: 'bill', name: 'Rent', amount: 200 }]
         }
       ]
     };
@@ -173,21 +174,188 @@ describe('serializeBudgetMarkdown', () => {
     const parsed = parseBudgetMarkdown(serialized);
 
     expect(serialized).toContain('compensation:');
-    expect(serialized).toContain('taxPercentBps: 2275');
-    expect(serialized).toContain('retirementPercentBps: 1600');
+    expect(serialized).toContain('version: 3');
+    expect(serialized).toContain('gross: 1000');
+    expect(serialized).toContain('taxPercentBps: 2500');
+    expect(serialized).toContain('retirementPercentBps: 1000');
+    expect(serialized).toContain('reimbursement: 20');
+    expect(serialized).not.toContain('taxModel');
     expect(serialized).toContain('computed:');
-    expect(serialized).toContain('taxAmount: 1820');
-    expect(serialized).toContain('retirementAmount: 1280');
-    expect(serialized).toContain('takeHome: 4900');
+    expect(serialized).toContain('taxableIncome: 900');
+    expect(serialized).toContain('taxAmount: 225');
+    expect(serialized).toContain('retirementAmount: 100');
+    expect(serialized).toContain('takeHome: 695');
+    expect(serialized).toContain('income: 695');
     expect(serialized).toMatch(/paycheckDate:\s*"?2026-02-15"?/);
-    expect(parsed?.income).toBe(4900);
+    expect(parsed?.income).toBe(695);
     expect(parsed?.paycheckDate).toBe('2026-02-15');
     expect(parsed?.compensation).toEqual({
-      version: 2,
-      gross: 8000,
-      taxPercentBps: 2275,
-      retirementPercentBps: 1600
+      version: 3,
+      gross: 1000,
+      taxPercentBps: 2500,
+      retirementPercentBps: 1000,
+      reimbursement: 20
     });
+  });
+
+  it('writes compensation keys in a fixed order and omits reimbursement when zero', () => {
+    const data: BudgetData = {
+      type: 'budget',
+      month: '2026-02',
+      income: 0,
+      compensation: {
+        version: 3,
+        gross: 1000,
+        taxPercentBps: 2500,
+        retirementPercentBps: 1000,
+        reimbursement: 0
+      },
+      categories: []
+    };
+
+    const serialized = serializeBudgetMarkdown(data);
+    expect(serialized).not.toContain('reimbursement');
+    expect(serialized).toContain(`compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 2500
+  retirementPercentBps: 1000
+  computed:
+    taxableIncome: 900
+    taxAmount: 225
+    retirementAmount: 100
+    takeHome: 675
+`);
+    expect(serializeBudgetMarkdown(data)).toBe(serialized);
+  });
+
+  it('serializes model-mode compensation with the derived tax percent', () => {
+    const data: BudgetData = {
+      type: 'budget',
+      month: '2026-02',
+      income: 0,
+      compensation: {
+        version: 3,
+        gross: 1000,
+        taxPercentBps: 9999,
+        retirementPercentBps: 1000,
+        reimbursement: 20,
+        taxModel: {
+          federalRateBps: 2000,
+          federalOffset: 50,
+          flatRateBps: 1000,
+          fixedDeductions: 5
+        }
+      },
+      categories: []
+    };
+
+    const serialized = serializeBudgetMarkdown(data);
+    expect(serialized).toContain('income: 685');
+    expect(serialized).toContain(`compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 2611
+  retirementPercentBps: 1000
+  reimbursement: 20
+  taxModel:
+    federalRateBps: 2000
+    federalOffset: 50
+    flatRateBps: 1000
+    fixedDeductions: 5
+  computed:
+    taxableIncome: 900
+    taxAmount: 235
+    retirementAmount: 100
+    takeHome: 685
+`);
+
+    const parsed = parseBudgetMarkdown(serialized);
+    expect(parsed?.income).toBe(685);
+    expect(parsed?.compensation?.taxPercentBps).toBe(2611);
+    expect(parsed?.compensation?.taxModel).toEqual(data.compensation?.taxModel);
+    expect(serializeBudgetMarkdown(parsed!)).toBe(serialized);
+  });
+
+  it('preserves unknown taxModel keys ahead of the known keys', () => {
+    const source = `---
+type: budget
+month: 2026-02
+income: 0
+compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 0
+  retirementPercentBps: 0
+  taxModel:
+    federalRateBps: 1000
+    federalOffset: 0
+    flatRateBps: 0
+    fixedDeductions: 0
+    source: example
+---
+
+## Items
+- [bill] Rent: 200
+`;
+
+    const parsed = parseBudgetMarkdown(source);
+    expect(parsed).not.toBeNull();
+
+    const serialized = serializeBudgetMarkdown(parsed!);
+    expect(serialized).toContain(`  taxModel:
+    source: "example"
+    federalRateBps: 1000
+    federalOffset: 0
+    flatRateBps: 0
+    fixedDeductions: 0
+`);
+    expect(serialized).toContain('taxPercentBps: 1000');
+    expect(serializeBudgetMarkdown(parseBudgetMarkdown(serialized)!)).toBe(serialized);
+  });
+
+  it('migrates a v2 note to v3 on serialize while preserving take-home', () => {
+    const source = `---
+type: budget
+month: 2026-02
+income: 650
+compensation:
+  version: 2
+  gross: 1000
+  taxPercentBps: 2500
+  retirementPercentBps: 1000
+  computed:
+    taxAmount: 250
+    retirementAmount: 100
+    takeHome: 650
+---
+
+## Items
+- [bill] Rent: 200
+`;
+
+    const parsed = parseBudgetMarkdown(source);
+    expect(parsed?.compensation?.version).toBe(3);
+    expect(parsed?.income).toBe(649.98);
+
+    const serialized = serializeBudgetMarkdown(parsed!);
+    expect(serialized).toContain('income: 649.98');
+    expect(serialized).toContain('version: 3');
+    expect(serialized).toContain('taxPercentBps: 2778');
+    expect(serialized).toContain('taxableIncome: 900');
+    expect(serialized).toContain('taxAmount: 250.02');
+    expect(serialized).toContain('takeHome: 649.98');
+    expect(serialized).not.toContain('version: 2');
+
+    const reparsed = parseBudgetMarkdown(serialized);
+    expect(reparsed?.compensation).toEqual({
+      version: 3,
+      gross: 1000,
+      taxPercentBps: 2778,
+      retirementPercentBps: 1000
+    });
+    expect(reparsed?.income).toBe(649.98);
+    expect(serializeBudgetMarkdown(reparsed!)).toBe(serialized);
   });
 
   it('preserves unknown top-level and nested frontmatter keys across updates', () => {
@@ -261,14 +429,14 @@ tagColors:
     expect(serialized).toContain('Flex: "#123456"');
   });
 
-  it('preserves unknown top-level compensation keys while writing v2 shape', () => {
+  it('preserves unknown top-level compensation keys while writing v3 shape', () => {
     const source = `---
 type: budget
 month: 2026-02
 income: 5000
 compensation:
   version: 1
-  gross: 8000
+  gross: 1000
   provider: "manual"
   deductions:
     -
@@ -280,29 +448,35 @@ compensation:
 ---
 
 ## Items
-- [bill] Rent: 1800
+- [bill] Rent: 200
 `;
 
     const parsed = parseBudgetMarkdown(source);
     expect(parsed).not.toBeNull();
+    expect(parsed?.compensation?.version).toBe(3);
+    // No retirement in the legacy note, so the migrated percent is unchanged.
+    expect(parsed?.compensation?.taxPercentBps).toBe(2000);
 
     const updated: BudgetData = {
       ...parsed!,
       compensation: {
         ...parsed!.compensation!,
-        taxPercentBps: 2275,
-        retirementPercentBps: 1200
+        taxPercentBps: 2500,
+        retirementPercentBps: 1000
       }
     };
 
     const serialized = serializeBudgetMarkdown(updated);
     expect(serialized).toContain('provider: "manual"');
-    expect(serialized).toContain('taxPercentBps: 2275');
-    expect(serialized).toContain('retirementPercentBps: 1200');
+    expect(serialized).toContain('version: 3');
+    expect(serialized).not.toContain('deductions');
+    expect(serialized).toContain('taxPercentBps: 2500');
+    expect(serialized).toContain('retirementPercentBps: 1000');
     expect(serialized).toContain('computed:');
-    expect(serialized).toContain('taxAmount: 1820');
-    expect(serialized).toContain('retirementAmount: 960');
-    expect(serialized).toContain('takeHome: 5220');
+    expect(serialized).toContain('taxableIncome: 900');
+    expect(serialized).toContain('taxAmount: 225');
+    expect(serialized).toContain('retirementAmount: 100');
+    expect(serialized).toContain('takeHome: 675');
   });
 
   it('overwrites stale persisted compensation computed values on serialize', () => {
@@ -311,18 +485,19 @@ type: budget
 month: 2026-02
 income: 5000
 compensation:
-  version: 2
-  gross: 8000
-  taxPercentBps: 2275
-  retirementPercentBps: 1600
+  version: 3
+  gross: 1000
+  taxPercentBps: 2500
+  retirementPercentBps: 1000
   computed:
+    taxableIncome: 1
     taxAmount: 1
     retirementAmount: 2
     takeHome: 3
 ---
 
 ## Items
-- [bill] Rent: 1800
+- [bill] Rent: 200
 `;
 
     const parsed = parseBudgetMarkdown(source);
@@ -330,8 +505,9 @@ compensation:
 
     const serialized = serializeBudgetMarkdown(parsed!);
     expect(serialized).toContain('computed:');
-    expect(serialized).toContain('taxAmount: 1820');
-    expect(serialized).toContain('retirementAmount: 1280');
-    expect(serialized).toContain('takeHome: 4900');
+    expect(serialized).toContain('taxableIncome: 900');
+    expect(serialized).toContain('taxAmount: 225');
+    expect(serialized).toContain('retirementAmount: 100');
+    expect(serialized).toContain('takeHome: 675');
   });
 });

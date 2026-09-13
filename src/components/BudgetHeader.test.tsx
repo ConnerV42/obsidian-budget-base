@@ -3,19 +3,46 @@ import { h } from 'preact';
 import { useState } from 'preact/hooks';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/preact';
-import { computeCompensation } from '../compensation';
-import type { CompensationData } from '../parser';
+import { applyComputedIncome, computeCompensation } from '../compensation';
+import type { BudgetData, CompensationData } from '../parser';
 import { BudgetHeader } from './BudgetHeader';
 
-function BudgetHeaderHarness() {
+// Flat mode: gross 10000 − retirement 10% (1000) → taxable 9000 − tax 25% (2250) = 6750.
+const FLAT_COMPENSATION: CompensationData = {
+  version: 3,
+  gross: 10000,
+  taxPercentBps: 2500,
+  retirementPercentBps: 1000
+};
+
+// Model mode: taxable 9000 → federal 1800 − 500 = 1300, flat 1000, fixed 50 → tax 2350
+// (effective 26.11%); take-home = 9000 − 2350 + 200 = 6850.
+const MODEL_COMPENSATION: CompensationData = {
+  version: 3,
+  gross: 10000,
+  taxPercentBps: 0,
+  retirementPercentBps: 1000,
+  reimbursement: 200,
+  taxModel: {
+    federalRateBps: 2000,
+    federalOffset: 500,
+    flatRateBps: 1000,
+    fixedDeductions: 50
+  }
+};
+
+const ALLOCATED = 6210.5;
+
+function BudgetHeaderHarness({
+  initialCompensation = FLAT_COMPENSATION,
+  onCompensationSnapshot
+}: {
+  initialCompensation?: CompensationData;
+  onCompensationSnapshot?: (compensation: CompensationData) => void;
+}) {
   const [month, setMonth] = useState('2026-03');
   const [paycheckDate, setPaycheckDate] = useState<string | undefined>('2026-03-15');
-  const [compensation, setCompensation] = useState<CompensationData>({
-    version: 2,
-    gross: 13541,
-    taxPercentBps: 2300,
-    retirementPercentBps: 1600
-  });
+  const [compensation, setCompensation] = useState<CompensationData>(initialCompensation);
   const computation = computeCompensation(compensation);
 
   return (
@@ -23,13 +50,20 @@ function BudgetHeaderHarness() {
       month={month}
       paycheckDate={paycheckDate}
       takeHome={computation.takeHome}
-      allocated={7571.34}
-      unallocated={computation.takeHome - 7571.34}
+      allocated={ALLOCATED}
+      unallocated={computation.takeHome - ALLOCATED}
       compensation={compensation}
       compensationComputation={computation}
       isCompensationVirtual={false}
       onCompensationChange={(update) => {
-        setCompensation((prev) => update(prev));
+        setCompensation((prev) => {
+          // Mirror BudgetView: normalize through applyComputedIncome so zero
+          // reimbursement is stored as absent.
+          const data: BudgetData = { type: 'budget', month, income: 0, categories: [] };
+          const next = applyComputedIncome(data, update(prev)).compensation!;
+          onCompensationSnapshot?.(next);
+          return next;
+        });
       }}
       onPaycheckDateUpdate={(nextPaycheckDate) => {
         setPaycheckDate(nextPaycheckDate);
@@ -50,6 +84,7 @@ describe('BudgetHeader compensation equation', () => {
     expect(screen.queryByLabelText('Gross pay')).toBeNull();
     expect(screen.queryByLabelText('Tax percent')).toBeNull();
     expect(screen.queryByLabelText('Retirement percent')).toBeNull();
+    expect(screen.queryByLabelText('Reimbursement')).toBeNull();
     expect(container.querySelector('.budget-stat-income')).toBeNull();
     expect(container.querySelector('.budget-header-stats')).toBeNull();
     expect(line).toBeTruthy();
@@ -57,26 +92,28 @@ describe('BudgetHeader compensation equation', () => {
     const grossButton = within(equation).getByRole('button', { name: 'Edit gross pay' });
     const taxButton = within(equation).getByRole('button', { name: 'Edit tax percent' });
     const retirementButton = within(equation).getByRole('button', { name: 'Edit retirement percent' });
+    const reimbursementButton = within(equation).getByRole('button', { name: 'Edit reimbursement' });
 
-    expect(grossButton.textContent).toBe('$13,541');
-    expect(taxButton.textContent).toBe('23%');
-    expect(retirementButton.textContent).toBe('16%');
+    expect(grossButton.textContent).toBe('$10,000');
+    expect(taxButton.textContent).toBe('25%');
+    expect(retirementButton.textContent).toBe('10%');
+    expect(reimbursementButton.textContent).toBe('$0');
     expect(grossButton.className).toContain('budget-comp-value');
     expect(taxButton.className).toContain('budget-comp-value');
     expect(retirementButton.className).toContain('budget-comp-value');
-    expect(equation.textContent).toContain('$3,114');
-    expect(equation.textContent).toContain('$2,167');
-    expect(equation.textContent).toContain('$8,260');
+    expect(reimbursementButton.className).toContain('budget-comp-value');
+    expect(equation.textContent).toContain('$2,250');
+    expect(equation.textContent).toContain('$1,000');
+    expect(equation.textContent).toContain('$6,750');
     expect(equation.textContent).toContain('Allocated');
-    expect(equation.textContent).toContain('$7,571.34');
+    expect(equation.textContent).toContain('$6,210.50');
     expect(equation.textContent).toContain('(92%)');
     expect(equation.textContent).toContain('Remaining');
-    expect(equation.textContent).toContain('$688.67');
-    expect(equation.textContent).toMatch(/\(\s*23%\s*=\s*\$3,114\s*\)/);
-    expect(equation.textContent).toMatch(/\(\s*16%\s*=\s*\$2,167\s*\)/);
-    expect(equation.textContent).not.toContain('$3,114.43');
-    expect(equation.textContent).not.toContain('$2,166.56');
-    expect(equation.textContent).not.toContain('$8,260.01');
+    expect(equation.textContent).toContain('$539.50');
+    expect(equation.textContent).toMatch(/\(\s*10%\s*=\s*\$1,000\s*\)/);
+    expect(equation.textContent).toMatch(/\(\s*25%\s*=\s*\$2,250\s*\)/);
+    expect(equation.textContent).not.toContain('$2,250.00');
+    expect(equation.textContent).not.toContain('$6,750.00');
   });
 
   it('enters edit mode for a single field and shows high precision while editing', () => {
@@ -85,10 +122,10 @@ describe('BudgetHeader compensation equation', () => {
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit gross pay' }));
     const grossInput = screen.getByLabelText('Gross pay') as HTMLInputElement;
-    expect(grossInput.value).toBe('13541.00');
+    expect(grossInput.value).toBe('10000.00');
 
-    fireEvent.input(grossInput, { target: { value: '13541.25' } });
-    expect(grossInput.value).toBe('13541.25');
+    fireEvent.input(grossInput, { target: { value: '10000.25' } });
+    expect(grossInput.value).toBe('10000.25');
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit tax percent' }));
     expect(screen.queryByLabelText('Gross pay')).toBeNull();
@@ -112,14 +149,16 @@ describe('BudgetHeader compensation equation', () => {
 
     fireEvent.input(grossInput, { target: { value: '15000.00' } });
     expect(grossInput.value).toBe('15000.00');
-    expect(equation.textContent).toContain('$3,114');
-    expect(equation.textContent).toContain('$8,260');
+    expect(equation.textContent).toContain('$2,250');
+    expect(equation.textContent).toContain('$6,750');
 
     fireEvent.blur(grossInput);
     expect(screen.queryByLabelText('Gross pay')).toBeNull();
+    // 15000 − 1500 retirement → 13500 taxable − 3375 tax = 10125.
     expect(equation.textContent).toContain('$15,000');
-    expect(equation.textContent).toContain('$3,450');
-    expect(equation.textContent).toContain('$9,150');
+    expect(equation.textContent).toContain('$1,500');
+    expect(equation.textContent).toContain('$3,375');
+    expect(equation.textContent).toContain('$10,125');
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit tax percent' }));
     const taxInput = screen.getByLabelText('Tax percent') as HTMLInputElement;
@@ -133,14 +172,14 @@ describe('BudgetHeader compensation equation', () => {
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit tax percent' }));
     const taxInput = screen.getByLabelText('Tax percent') as HTMLInputElement;
-    expect(taxInput.value).toBe('23.00');
+    expect(taxInput.value).toBe('25.00');
 
     fireEvent.input(taxInput, { target: { value: '24.75' } });
     fireEvent.keyDown(taxInput, { key: 'Escape' });
 
     expect(screen.queryByLabelText('Tax percent')).toBeNull();
     const taxButton = within(equation).getByRole('button', { name: 'Edit tax percent' });
-    expect(taxButton.textContent).toBe('23%');
+    expect(taxButton.textContent).toBe('25%');
   });
 
   it('enters edit mode from keyboard activation on read values', () => {
@@ -156,6 +195,80 @@ describe('BudgetHeader compensation equation', () => {
     expect(screen.getByLabelText('Retirement percent')).toBeTruthy();
   });
 
+  it('edits reimbursement inline and stores zero as absent', () => {
+    const snapshots: CompensationData[] = [];
+    render(<BudgetHeaderHarness onCompensationSnapshot={(next) => snapshots.push(next)} />);
+    const equation = screen.getByLabelText('Compensation equation');
+    const reimbursementTerm = equation.querySelector('.budget-equation-term-reimbursement') as HTMLElement;
+
+    expect(reimbursementTerm).toBeTruthy();
+    expect(reimbursementTerm.querySelector('.budget-comp-edit-slot')).toBeTruthy();
+    expect(reimbursementTerm.querySelector('.budget-comp-read-proxy')).toBeTruthy();
+    expect(reimbursementTerm.querySelector('.budget-equation-inline-label')?.textContent).toBe('Reimb');
+
+    fireEvent.click(within(equation).getByRole('button', { name: 'Edit reimbursement' }));
+    const reimbursementInput = screen.getByLabelText('Reimbursement') as HTMLInputElement;
+    expect(reimbursementInput.value).toBe('0.00');
+    expect(reimbursementInput.getAttribute('inputmode')).toBeNull();
+    expect(reimbursementInput.getAttribute('enterkeyhint')).toBe('done');
+
+    fireEvent.input(reimbursementInput, { target: { value: '200' } });
+    expect(equation.textContent).toContain('$6,750');
+    fireEvent.blur(reimbursementInput);
+
+    expect(screen.queryByLabelText('Reimbursement')).toBeNull();
+    expect(within(equation).getByRole('button', { name: 'Edit reimbursement' }).textContent).toBe('$200');
+    expect(equation.textContent).toContain('$6,950');
+    expect(snapshots[snapshots.length - 1]?.reimbursement).toBe(200);
+
+    fireEvent.click(within(equation).getByRole('button', { name: 'Edit reimbursement' }));
+    const reimbursementInputAgain = screen.getByLabelText('Reimbursement') as HTMLInputElement;
+    expect(reimbursementInputAgain.value).toBe('200.00');
+    fireEvent.input(reimbursementInputAgain, { target: { value: '0' } });
+    fireEvent.blur(reimbursementInputAgain);
+
+    expect(within(equation).getByRole('button', { name: 'Edit reimbursement' }).textContent).toBe('$0');
+    expect(equation.textContent).toContain('$6,750');
+    expect(snapshots[snapshots.length - 1]).not.toHaveProperty('reimbursement');
+
+    // Blurring without a change does not emit an update.
+    const snapshotCount = snapshots.length;
+    fireEvent.click(within(equation).getByRole('button', { name: 'Edit reimbursement' }));
+    fireEvent.blur(screen.getByLabelText('Reimbursement'));
+    expect(snapshots.length).toBe(snapshotCount);
+  });
+
+  it('renders derived tax percent as non-clickable when a tax model is present', () => {
+    render(<BudgetHeaderHarness initialCompensation={MODEL_COMPENSATION} />);
+    const equation = screen.getByLabelText('Compensation equation');
+    const taxTerm = equation.querySelector('.budget-equation-term-tax') as HTMLElement;
+
+    expect(within(equation).queryByRole('button', { name: 'Edit tax percent' })).toBeNull();
+    const derived = within(taxTerm).getByLabelText('Tax percent (derived)');
+    expect(derived.tagName).toBe('SPAN');
+    expect(derived.getAttribute('role')).toBeNull();
+    expect(derived.getAttribute('tabindex')).toBeNull();
+    expect(derived.className).toContain('budget-comp-value');
+    expect(derived.className).toContain('budget-equation-inline-value');
+    expect(derived.className).toContain('budget-comp-value-derived');
+    expect(derived.className).not.toContain('budget-comp-value-clickable');
+    expect(derived.getAttribute('title')).toBe("Derived from the payroll tax model in this note's frontmatter");
+    expect(derived.textContent).toBe('26%');
+    expect(taxTerm.querySelector('.budget-comp-edit-slot')).toBeTruthy();
+
+    fireEvent.click(derived);
+    fireEvent.keyDown(derived, { key: 'Enter' });
+    expect(screen.queryByLabelText('Tax percent')).toBeNull();
+
+    expect(equation.textContent).toMatch(/\(\s*26%\s*=\s*\$2,350\s*\)/);
+    expect(within(equation).getByRole('button', { name: 'Edit reimbursement' }).textContent).toBe('$200');
+    expect(equation.textContent).toContain('$6,850');
+
+    // Gross and retirement stay editable in model mode.
+    expect(within(equation).getByRole('button', { name: 'Edit gross pay' })).toBeTruthy();
+    expect(within(equation).getByRole('button', { name: 'Edit retirement percent' })).toBeTruthy();
+  });
+
   it('groups compensation equation into one inline expression with separators', () => {
     render(<BudgetHeaderHarness />);
     const equation = screen.getByLabelText('Compensation equation');
@@ -163,6 +276,7 @@ describe('BudgetHeader compensation equation', () => {
     const grossTerm = equation.querySelector('.budget-equation-term-gross');
     const taxTerm = equation.querySelector('.budget-equation-term-tax');
     const retirementTerm = equation.querySelector('.budget-equation-term-retirement');
+    const reimbursementTerm = equation.querySelector('.budget-equation-term-reimbursement');
     const takeHomeTerm = equation.querySelector('.budget-equation-term-takehome');
     const allocatedTerm = equation.querySelector('.budget-equation-term-allocated');
     const remainingTerm = equation.querySelector('.budget-equation-term-remaining');
@@ -173,15 +287,30 @@ describe('BudgetHeader compensation equation', () => {
     expect(grossTerm).toBeTruthy();
     expect(taxTerm).toBeTruthy();
     expect(retirementTerm).toBeTruthy();
+    expect(reimbursementTerm).toBeTruthy();
     expect(takeHomeTerm).toBeTruthy();
     expect(allocatedTerm).toBeTruthy();
     expect(remainingTerm).toBeTruthy();
-    expect(operators.length).toBe(3);
+    expect(operators.length).toBe(4);
     expect(separators.length).toBe(2);
+    expect(Array.from(operators).map((op) => op.textContent?.trim())).toEqual(['-', '-', '+', '=']);
+
+    const termOrder = Array.from((line as HTMLElement).querySelectorAll('.budget-equation-term'))
+      .map((term) => term.className.split(/\s+/).find((name) => name.startsWith('budget-equation-term-')));
+    expect(termOrder).toEqual([
+      'budget-equation-term-gross',
+      'budget-equation-term-retirement',
+      'budget-equation-term-tax',
+      'budget-equation-term-reimbursement',
+      'budget-equation-term-takehome',
+      'budget-equation-term-allocated',
+      'budget-equation-term-remaining'
+    ]);
 
     expect((grossTerm as HTMLElement).querySelector('.budget-equation-inline-label')?.textContent).toBe('Gross');
     expect((taxTerm as HTMLElement).querySelector('.budget-equation-inline-label')?.textContent).toBe('Tax');
     expect((retirementTerm as HTMLElement).querySelector('.budget-equation-inline-label')?.textContent).toBe('Retirement');
+    expect((reimbursementTerm as HTMLElement).querySelector('.budget-equation-inline-label')?.textContent).toBe('Reimb');
     expect((takeHomeTerm as HTMLElement).querySelector('.budget-equation-inline-label')?.textContent).toBe('Take-home');
     expect((allocatedTerm as HTMLElement).querySelector('.budget-equation-inline-label')?.textContent).toBe('Allocated');
     expect((remainingTerm as HTMLElement).querySelector('.budget-equation-inline-label')?.textContent).toBe('Remaining');
@@ -189,15 +318,40 @@ describe('BudgetHeader compensation equation', () => {
     expect((grossTerm as HTMLElement).querySelector('.budget-equation-inline-value')).toBeTruthy();
     expect((taxTerm as HTMLElement).querySelector('.budget-equation-inline-group')).toBeTruthy();
     expect((retirementTerm as HTMLElement).querySelector('.budget-equation-inline-group')).toBeTruthy();
+    expect((reimbursementTerm as HTMLElement).querySelector('.budget-equation-inline-group')).toBeTruthy();
     expect((takeHomeTerm as HTMLElement).querySelector('.budget-equation-inline-value')).toBeTruthy();
     expect((allocatedTerm as HTMLElement).querySelector('.budget-equation-inline-value')).toBeTruthy();
     expect((remainingTerm as HTMLElement).querySelector('.budget-equation-inline-value')).toBeTruthy();
-    expect((line as HTMLElement).querySelectorAll('.budget-comp-edit-slot').length).toBeGreaterThanOrEqual(3);
+    expect((line as HTMLElement).querySelectorAll('.budget-comp-edit-slot').length).toBeGreaterThanOrEqual(4);
 
     expect(within(grossTerm as HTMLElement).getByRole('button', { name: 'Edit gross pay' })).toBeTruthy();
     expect(within(taxTerm as HTMLElement).getByRole('button', { name: 'Edit tax percent' })).toBeTruthy();
     expect(within(retirementTerm as HTMLElement).getByRole('button', { name: 'Edit retirement percent' })).toBeTruthy();
-    expect(within(takeHomeTerm as HTMLElement).getByText(/\$8,260/)).toBeTruthy();
+    expect(within(reimbursementTerm as HTMLElement).getByRole('button', { name: 'Edit reimbursement' })).toBeTruthy();
+    expect(within(takeHomeTerm as HTMLElement).getByText(/\$6,750/)).toBeTruthy();
+  });
+
+  it('shows the negative take-home warning', () => {
+    render(
+      <BudgetHeaderHarness
+        initialCompensation={{
+          version: 3,
+          gross: 1000,
+          taxPercentBps: 0,
+          retirementPercentBps: 0,
+          taxModel: {
+            federalRateBps: 0,
+            federalOffset: 0,
+            flatRateBps: 0,
+            fixedDeductions: 1500
+          }
+        }}
+      />
+    );
+
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Take-home is negative. Reduce tax/retirement percentages or increase gross.'
+    );
   });
 
   it('renders date-first budget title and updates it from date input', () => {

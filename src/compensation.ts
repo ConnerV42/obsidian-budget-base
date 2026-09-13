@@ -1,4 +1,6 @@
-import type { BudgetData, CompensationData } from './parser';
+import type { BudgetData, CompensationData, PayrollTaxModel } from './parser';
+
+export const COMPENSATION_VERSION = 3;
 
 const MIN_PERCENT_BPS = 0;
 const MAX_PERCENT_BPS = 10000;
@@ -31,63 +33,194 @@ export function clampPercentBps(value: unknown): number {
   return Math.max(MIN_PERCENT_BPS, Math.min(MAX_PERCENT_BPS, parsed));
 }
 
-export function normalizeCompensation(compensation: CompensationData): CompensationData {
+/**
+ * Payroll model rates keep two decimal places of basis points (e.g. 912.34 bps
+ * = 9.1234%) because flat payroll programs rarely land on whole basis points and
+ * the rounding error compounds against a full month's gross.
+ */
+export function clampModelRateBps(value: unknown): number {
+  const parsed = Math.round(toFiniteNumber(value) * 100) / 100;
+  return Math.max(MIN_PERCENT_BPS, Math.min(MAX_PERCENT_BPS, parsed)) || 0;
+}
+
+export function normalizeTaxModel(taxModel: PayrollTaxModel): PayrollTaxModel {
   return {
-    version: 2,
+    federalRateBps: clampModelRateBps(taxModel.federalRateBps),
+    federalOffset: roundToCents(toFiniteNumber(taxModel.federalOffset)) || 0,
+    flatRateBps: clampModelRateBps(taxModel.flatRateBps),
+    fixedDeductions: roundToCents(toNonNegativeNumber(taxModel.fixedDeductions))
+  };
+}
+
+export function normalizeCompensation(compensation: CompensationData): CompensationData {
+  const normalized: CompensationData = {
+    version: COMPENSATION_VERSION,
     gross: roundToCents(toNonNegativeNumber(compensation.gross)),
     taxPercentBps: clampPercentBps(compensation.taxPercentBps),
     retirementPercentBps: clampPercentBps(compensation.retirementPercentBps)
   };
+
+  const reimbursement = roundToCents(toNonNegativeNumber(compensation.reimbursement ?? 0));
+  if (reimbursement > 0) {
+    normalized.reimbursement = reimbursement;
+  }
+
+  if (compensation.taxModel) {
+    normalized.taxModel = normalizeTaxModel(compensation.taxModel);
+  }
+
+  return normalized;
+}
+
+export interface CompensationTaxBreakdown {
+  federalAmount: number;
+  flatAmount: number;
+  fixedAmount: number;
 }
 
 export interface CompensationComputation {
   gross: number;
-  taxPercentBps: number;
   retirementPercentBps: number;
-  taxAmount: number;
   retirementAmount: number;
+  taxableIncome: number;
+  taxPercentBps: number;
+  taxAmount: number;
+  reimbursement: number;
   totalDeductions: number;
   takeHome: number;
   negativeTakeHome: boolean;
+  isTaxDerived: boolean;
+  taxBreakdown?: CompensationTaxBreakdown;
 }
 
 export function computeCompensation(compensation: CompensationData): CompensationComputation {
   const normalized = normalizeCompensation(compensation);
   const grossCents = toCents(normalized.gross);
-  const taxCents = Math.round((grossCents * normalized.taxPercentBps) / 10000);
   const retirementCents = Math.round((grossCents * normalized.retirementPercentBps) / 10000);
-  const totalDeductionCents = taxCents + retirementCents;
+  const taxableCents = grossCents - retirementCents;
 
-  const takeHomeCents = grossCents - totalDeductionCents;
+  let taxCents: number;
+  let effectiveTaxBps: number;
+  let taxBreakdown: CompensationTaxBreakdown | undefined;
 
-  return {
+  if (normalized.taxModel) {
+    const model = normalized.taxModel;
+    const federalCents = Math.max(
+      0,
+      Math.round((taxableCents * model.federalRateBps) / 10000) - toCents(model.federalOffset)
+    );
+    const flatCents = Math.round((grossCents * model.flatRateBps) / 10000);
+    const fixedCents = toCents(model.fixedDeductions);
+    taxCents = federalCents + flatCents + fixedCents;
+    effectiveTaxBps = taxableCents > 0
+      ? clampPercentBps(Math.round((taxCents * 10000) / taxableCents))
+      : 0;
+    taxBreakdown = {
+      federalAmount: fromCents(federalCents),
+      flatAmount: fromCents(flatCents),
+      fixedAmount: fromCents(fixedCents)
+    };
+  } else {
+    taxCents = Math.round((taxableCents * normalized.taxPercentBps) / 10000);
+    effectiveTaxBps = normalized.taxPercentBps;
+  }
+
+  const reimbursementCents = toCents(normalized.reimbursement ?? 0);
+  const takeHomeCents = taxableCents - taxCents + reimbursementCents;
+  const totalDeductionCents = retirementCents + taxCents;
+
+  const computation: CompensationComputation = {
     gross: fromCents(grossCents),
-    taxPercentBps: normalized.taxPercentBps,
     retirementPercentBps: normalized.retirementPercentBps,
-    taxAmount: fromCents(taxCents),
     retirementAmount: fromCents(retirementCents),
+    taxableIncome: fromCents(taxableCents),
+    taxPercentBps: effectiveTaxBps,
+    taxAmount: fromCents(taxCents),
+    reimbursement: fromCents(reimbursementCents),
     totalDeductions: fromCents(totalDeductionCents),
     takeHome: fromCents(takeHomeCents),
-    negativeTakeHome: takeHomeCents < 0
+    negativeTakeHome: takeHomeCents < 0,
+    isTaxDerived: Boolean(normalized.taxModel)
   };
+
+  if (taxBreakdown) {
+    computation.taxBreakdown = taxBreakdown;
+  }
+
+  return computation;
+}
+
+/**
+ * Convert a gross-basis tax percent (versions 1 and 2 applied the tax percent to
+ * full gross) into a taxable-basis percent (version 3 applies it to gross minus
+ * retirement) so the resulting take-home is preserved.
+ *
+ * Because basis points are integers the migrated percent can shift take-home by
+ * a fraction of a dollar; the rounding is well under $1 for realistic inputs.
+ */
+export function convertGrossBasisTaxPercentBps(
+  gross: number,
+  taxPercentBps: number,
+  retirementPercentBps: number
+): number {
+  const grossCents = toCents(toNonNegativeNumber(gross));
+  const grossTaxBps = clampPercentBps(taxPercentBps);
+  const retirementBps = clampPercentBps(retirementPercentBps);
+  const retirementCents = Math.round((grossCents * retirementBps) / 10000);
+  const taxableCents = grossCents - retirementCents;
+
+  if (taxableCents <= 0) {
+    return grossTaxBps;
+  }
+
+  return clampPercentBps(Math.round((grossCents * grossTaxBps) / taxableCents));
 }
 
 export function createStarterCompensationZero(): CompensationData {
   return {
-    version: 2,
+    version: COMPENSATION_VERSION,
     gross: 0,
     taxPercentBps: 0,
     retirementPercentBps: 0
   };
 }
 
-export function cloneCompensation(compensation: CompensationData): CompensationData {
+export function cloneTaxModel(taxModel: PayrollTaxModel): PayrollTaxModel {
   return {
+    federalRateBps: taxModel.federalRateBps,
+    federalOffset: taxModel.federalOffset,
+    flatRateBps: taxModel.flatRateBps,
+    fixedDeductions: taxModel.fixedDeductions
+  };
+}
+
+export function cloneCompensation(compensation: CompensationData): CompensationData {
+  const cloned: CompensationData = {
     version: compensation.version,
     gross: compensation.gross,
     taxPercentBps: compensation.taxPercentBps,
     retirementPercentBps: compensation.retirementPercentBps
   };
+
+  if (compensation.reimbursement !== undefined) {
+    cloned.reimbursement = compensation.reimbursement;
+  }
+
+  if (compensation.taxModel) {
+    cloned.taxModel = cloneTaxModel(compensation.taxModel);
+  }
+
+  return cloned;
+}
+
+/**
+ * Clone compensation for a new month: gross, percents and the payroll tax model
+ * are sticky; the one-off reimbursement is reset.
+ */
+export function cloneCompensationForNextMonth(compensation: CompensationData): CompensationData {
+  const cloned = cloneCompensation(compensation);
+  delete cloned.reimbursement;
+  return cloned;
 }
 
 export function applyComputedIncome(data: BudgetData, compensation: CompensationData): BudgetData {

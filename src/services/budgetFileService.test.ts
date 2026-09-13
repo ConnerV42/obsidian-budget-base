@@ -136,7 +136,10 @@ describe('budget file service', () => {
     expect(createdContent).toContain('month: 2026-02');
     expect(createdContent).toContain('income: 5000');
     expect(createdContent).toContain('compensation:');
+    expect(createdContent).toContain('version: 3');
     expect(createdContent).toContain('gross: 5000');
+    expect(createdContent).not.toContain('taxModel');
+    expect(createdContent).not.toContain('reimbursement');
     expect(createdContent).toContain('taxPercentBps: 0');
     expect(createdContent).toContain('retirementPercentBps: 0');
     expect(createdContent).toContain('## Savings');

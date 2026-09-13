@@ -93,7 +93,7 @@ type: budget
 month: ${month}
 income: ${settings.defaultIncome}
 compensation:
-  version: 2
+  version: 3
   gross: ${settings.defaultIncome}
   taxPercentBps: 0
   retirementPercentBps: 0

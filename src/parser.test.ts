@@ -98,29 +98,125 @@ income: 8000
       expect(result?.paycheckDate).toBeUndefined();
     });
 
-    it('parses v2 compensation and derives income from computed take-home', () => {
+    it('parses v3 compensation as-is and derives income from taxable-basis take-home', () => {
       const content = `---
 type: budget
 month: 2026-02
 income: 9999
 compensation:
-  version: 2
-  gross: 8000
-  taxPercentBps: 2275
-  retirementPercentBps: 1600
+  version: 3
+  gross: 1000
+  taxPercentBps: 2500
+  retirementPercentBps: 1000
 ---
 
 ## Items
-- [bill] Rent: 2000`;
+- [bill] Rent: 200`;
 
       const result = parseBudgetMarkdown(content);
       expect(result?.compensation).toEqual({
-        version: 2,
-        gross: 8000,
-        taxPercentBps: 2275,
-        retirementPercentBps: 1600
+        version: 3,
+        gross: 1000,
+        taxPercentBps: 2500,
+        retirementPercentBps: 1000
       });
-      expect(result?.income).toBe(4900);
+      expect(result?.income).toBe(675);
+    });
+
+    it('parses v3 reimbursement and tax model', () => {
+      const content = `---
+type: budget
+month: 2026-02
+income: 0
+compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 0
+  retirementPercentBps: 1000
+  reimbursement: 20
+  taxModel:
+    federalRateBps: 2000
+    federalOffset: 50
+    flatRateBps: 1000
+    fixedDeductions: 5
+---
+
+## Items
+- [bill] Rent: 200`;
+
+      const result = parseBudgetMarkdown(content);
+      expect(result?.compensation).toEqual({
+        version: 3,
+        gross: 1000,
+        taxPercentBps: 0,
+        retirementPercentBps: 1000,
+        reimbursement: 20,
+        taxModel: {
+          federalRateBps: 2000,
+          federalOffset: 50,
+          flatRateBps: 1000,
+          fixedDeductions: 5
+        }
+      });
+      expect(result?.income).toBe(685);
+      expect(result?._frontmatterPassthrough).toBeUndefined();
+    });
+
+    it('drops a zero reimbursement on parse', () => {
+      const content = `---
+type: budget
+month: 2026-02
+income: 0
+compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 2500
+  retirementPercentBps: 1000
+  reimbursement: 0
+---
+
+## Items
+- [bill] Rent: 200`;
+
+      const result = parseBudgetMarkdown(content);
+      expect(result?.compensation).not.toHaveProperty('reimbursement');
+      expect(result?.income).toBe(675);
+    });
+
+    it('preserves unknown keys inside taxModel as passthrough', () => {
+      const content = `---
+type: budget
+month: 2026-02
+income: 0
+compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 0
+  retirementPercentBps: 0
+  taxModel:
+    federalRateBps: 1000
+    federalOffset: 0
+    flatRateBps: 0
+    fixedDeductions: 0
+    source: example
+    year: 2026
+---
+
+## Items
+- [bill] Rent: 200`;
+
+      const result = parseBudgetMarkdown(content);
+      expect(result?.compensation?.taxModel).toEqual({
+        federalRateBps: 1000,
+        federalOffset: 0,
+        flatRateBps: 0,
+        fixedDeductions: 0
+      });
+      expect(result?._frontmatterPassthrough?.compensation?.taxModel).toEqual({
+        source: 'example',
+        year: 2026
+      });
+      expect(result?._frontmatterPassthrough?.compensation?.topLevel).toBeUndefined();
     });
 
     it('ignores persisted compensation computed values and recomputes take-home', () => {
@@ -129,58 +225,147 @@ type: budget
 month: 2026-02
 income: 9999
 compensation:
-  version: 2
-  gross: 8000
-  taxPercentBps: 2275
-  retirementPercentBps: 1600
+  version: 3
+  gross: 1000
+  taxPercentBps: 2500
+  retirementPercentBps: 1000
   computed:
+    taxableIncome: 1
     taxAmount: 1
     retirementAmount: 1
-    takeHome: 7998
+    takeHome: 998
 ---
 
 ## Items
-- [bill] Rent: 2000`;
+- [bill] Rent: 200`;
 
       const result = parseBudgetMarkdown(content);
-      expect(result?.income).toBe(4900);
+      expect(result?.income).toBe(675);
       expect(result?.compensation?.computed).toBeUndefined();
     });
 
-    it('migrates legacy deduction-array compensation and derives take-home', () => {
+    it('migrates v2 compensation to v3 preserving take-home', () => {
+      const content = `---
+type: budget
+month: 2026-02
+income: 9999
+compensation:
+  version: 2
+  gross: 1000
+  taxPercentBps: 2500
+  retirementPercentBps: 1000
+---
+
+## Items
+- [bill] Rent: 200`;
+
+      // v2 semantics: tax 25% of gross = 250, retirement 100 → take-home 650.
+      const result = parseBudgetMarkdown(content);
+      expect(result?.compensation).toEqual({
+        version: 3,
+        gross: 1000,
+        taxPercentBps: 2778,
+        retirementPercentBps: 1000
+      });
+      expect(result?.income).toBe(649.98);
+    });
+
+    it('migrates unversioned compensation with v2 semantics', () => {
+      const content = `---
+type: budget
+month: 2026-02
+income: 0
+compensation:
+  gross: 1000
+  taxPercentBps: 2500
+  retirementPercentBps: 1000
+---
+
+## Items
+- [bill] Rent: 200`;
+
+      const result = parseBudgetMarkdown(content);
+      expect(result?.compensation?.version).toBe(3);
+      expect(result?.compensation?.taxPercentBps).toBe(2778);
+      expect(result?.income).toBe(649.98);
+    });
+
+    it('migrates a quoted string version "2" the same as numeric 2', () => {
+      const content = `---
+type: budget
+month: 2026-02
+income: 0
+compensation:
+  version: "2"
+  gross: 1000
+  taxPercentBps: 2500
+  retirementPercentBps: 1000
+---
+
+## Items
+- [bill] Rent: 200`;
+
+      const result = parseBudgetMarkdown(content);
+      expect(result?.compensation?.version).toBe(3);
+      expect(result?.compensation?.taxPercentBps).toBe(2778);
+      expect(result?.income).toBe(649.98);
+    });
+
+    it('treats unknown future compensation versions as v3', () => {
+      const content = `---
+type: budget
+month: 2026-02
+income: 0
+compensation:
+  version: 4
+  gross: 1000
+  taxPercentBps: 2500
+  retirementPercentBps: 1000
+---
+
+## Items
+- [bill] Rent: 200`;
+
+      const result = parseBudgetMarkdown(content);
+      expect(result?.compensation?.version).toBe(3);
+      expect(result?.compensation?.taxPercentBps).toBe(2500);
+      expect(result?.income).toBe(675);
+    });
+
+    it('migrates legacy deduction-array compensation to v3 and derives take-home', () => {
       const content = `---
 type: budget
 month: 2026-02
 income: 9999
 compensation:
   version: 1
-  gross: 8000
+  gross: 1000
   deductions:
     -
       id: d001
       label: Tax
       mode: percent
-      percentBps: 2275
+      percentBps: 2500
       amount: 0
     -
       id: d002
       label: Retirement
       mode: percent
-      percentBps: 1600
+      percentBps: 1000
       amount: 0
 ---
 
 ## Items
-- [bill] Rent: 2000`;
+- [bill] Rent: 200`;
 
       const result = parseBudgetMarkdown(content);
       expect(result?.compensation).toEqual({
-        version: 2,
-        gross: 8000,
-        taxPercentBps: 2275,
-        retirementPercentBps: 1600
+        version: 3,
+        gross: 1000,
+        taxPercentBps: 2778,
+        retirementPercentBps: 1000
       });
-      expect(result?.income).toBe(4900);
+      expect(result?.income).toBe(649.98);
     });
 
     it('falls back to legacy income when compensation is missing', () => {

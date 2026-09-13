@@ -3,6 +3,7 @@ import type { WorkspaceLeaf } from 'obsidian';
 import { h, render } from 'preact';
 import { BudgetView } from './components/BudgetView';
 import { parseBudgetMarkdown, BudgetData, serializeBudgetMarkdown } from './parser';
+import { cloneCompensationForNextMonth } from './compensation';
 import { BudgetFlowSettings, DEFAULT_SETTINGS, BudgetFlowSettingTab } from './settings';
 import { ItemSortOption, sortBudgetItems } from './sorting';
 import { StateUpdate } from './writeQueue';
@@ -675,13 +676,9 @@ function cloneBudgetDataForMonth(source: BudgetData, month: string): BudgetData 
     ...source,
     month,
     paycheckDate: shiftPaycheckDateToMonth(source.paycheckDate, month),
+    // Gross, percents and the tax model carry forward; the one-off reimbursement does not.
     compensation: source.compensation
-      ? {
-        version: source.compensation.version,
-        gross: source.compensation.gross,
-        taxPercentBps: source.compensation.taxPercentBps,
-        retirementPercentBps: source.compensation.retirementPercentBps
-      }
+      ? cloneCompensationForNextMonth(source.compensation)
       : undefined,
     categories: source.categories.map((category) => ({
       ...category,
@@ -714,6 +711,9 @@ function cloneBudgetDataForMonth(source: BudgetData, month: string): BudgetData 
           ? {
             topLevel: source._frontmatterPassthrough.compensation.topLevel
               ? { ...source._frontmatterPassthrough.compensation.topLevel }
+              : undefined,
+            taxModel: source._frontmatterPassthrough.compensation.taxModel
+              ? { ...source._frontmatterPassthrough.compensation.taxModel }
               : undefined
           }
           : undefined

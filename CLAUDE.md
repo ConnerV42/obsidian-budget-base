@@ -1,0 +1,160 @@
+# CLAUDE.md — BudgetBase
+
+BudgetBase is an Obsidian community plugin (id `budgetbase`) for zero-based monthly budgets. A budget is a plain Markdown note with `type: budget` frontmatter.
+The plugin renders the note as a Preact dashboard and writes edits back to the same note. It runs on desktop and mobile (`isDesktopOnly: false`).
+
+## Privacy rule (public repo)
+
+- This repo is public. Never commit personal data: no vault names or paths, no real pay or tax figures, no employer or bank names, no personal note names, no screenshots of real budgets.
+- Tests, fixtures, docs, and commit messages use round synthetic numbers (gross 1000, rent 500).
+- The vault location lives only in `.vault-path` (gitignored) or the `VAULT` env var. Get the vault name at runtime with `obsidian vaults verbose`; never copy that output into tracked files. `KANBAN.md` is also gitignored.
+
+## Architecture
+
+Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `BudgetView` → `onUpdate(updater)` → `BudgetPersistenceService` (per-file `LatestWriteQueue`) → `serializeBudgetMarkdown` → `app.vault.modify`. A vault `modify` event re-renders open dashboards for that file.
+
+| File | Role |
+|---|---|
+| `src/main.ts` | Entry. Registers view `budgetbase-dashboard`, commands, ribbon, `file-open` handler (budget notes open as dashboard), next-month clone, item sort. `onunload` detaches all dashboard leaves. |
+| `src/parser.ts` | Types, frontmatter and body parse, serialize, unknown-key passthrough, compensation migration. |
+| `src/compensation.ts` | Normalize and compute compensation in integer cents. |
+| `src/yamlAdapter.ts` | Obsidian `parseYaml`/`stringifyYaml` at runtime; strict fallback (used in tests) refuses unsupported YAML. |
+| `src/writeQueue.ts` | `LatestWriteQueue`: coalesces updates, writes only the latest snapshot. |
+| `src/services/budgetPersistence.ts` | Per-file sync state, external-change detection, conflict latch and resolution. |
+| `src/services/budgetFileService.ts`, `dashboardLeafRouting.ts` | Find/create budget notes, new-budget template, next-month path; leaf reuse and the "open source note" bypass. |
+| `src/views/BudgetDashboardView.ts`, `budgetDashboardPaneMenu.ts` | `FileView` host rendering into `.budgetbase-dashboard-root`; pane menu (`...`): sort, open source note, next month. |
+| `src/components/BudgetView.tsx` | Root UI: header, item list, chart, splitter, mobile list/chart toggle, pinch scale, conflict banner. |
+| `src/components/BudgetHeader.tsx` | Date title and the compensation equation with inline edit slots. |
+| `src/components/ItemList.tsx`, `AllocationPieChart.tsx` | Items (inline edit, drag reorder, add, delete) and the donut chart. |
+| `src/settings.ts`, `src/mobileUiScale.ts`, `styles.css` | Settings tab; mobile scale clamp (0.5–1.35); all styles (mobile rules in `@media (max-width: 768px), (pointer: coarse)`). |
+
+### Note format (v3, synthetic)
+
+Keys are in serializer order. The YAML comments are for this doc only; a write drops them.
+
+```yaml
+---
+type: budget
+month: 2026-03              # YYYY-MM
+income: 685                 # cache: overwritten with take-home on every write
+paycheckDate: 2026-03-15    # optional, YYYY-MM-DD
+compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 2611       # flat-mode input; derived effective rate when taxModel exists
+  retirementPercentBps: 1000
+  reimbursement: 20         # optional; written only when > 0
+  taxModel:                 # optional; presence switches to model mode
+    federalRateBps: 2000
+    federalOffset: 50
+    flatRateBps: 1000
+    fixedDeductions: 5
+  computed:                 # cache: ignored on parse, rewritten on serialize
+    taxableIncome: 900
+    taxAmount: 235
+    retirementAmount: 100
+    takeHome: 685
+---
+
+## Fixed Expenses
+- [bill] Rent: 500
+```
+
+- Optional maps `tagColors` (keys normalized, e.g. `Bill: "#dc2626"`), `layout.splitRatio`, and `chart.size` follow `compensation`.
+- `## Name` starts a category. Items are `- [tag] Name: amount`. The last colon splits name and amount, so names can contain colons; `$` and commas are stripped. Lines before the first `##` are ignored.
+- The dashboard shows one flat item list. A pane-menu sort rewrites the body into a single `## Items` category.
+- Without a `compensation` block the header shows zeros, allocations are locked, and the first header edit creates the block.
+- Unknown keys (top level, `compensation`, `taxModel`, `tagColors`, `chart`, `layout`) are kept and written before the known keys.
+
+### Writes, conflicts, mobile
+
+- `updateBudgetFile` applies the updater to the queue, re-renders, then flushes. Each flush serializes the latest snapshot and re-reads the file. If disk content differs from both the last base and the new output, the write aborts and a conflict latches.
+- A conflict pauses writes, keeps local edits, and persists in plugin data (`conflictsByFilePath`) across reloads. Banner actions: Use Remote, Retry Local (writes only if disk still equals the conflict checkpoint), Open Diff.
+- Change detection is a string compare, so serialization must be byte-deterministic.
+- Mobile layout = `matchMedia('(max-width: 768px), (pointer: coarse)')`. An edge icon toggles List/Chart. Pinch sets `mobileUiScale`; dragging the icon sets `mobileEdgeIconY`. Both live in plugin settings, not in the note.
+- The phone gets the plugin through Obsidian Sync of the vault plugin folder. The CLI cannot reach the phone.
+
+## Compensation model (v3, current)
+
+Integer cents for all money; percentages are basis points (bps, 0..10000). `taxPercentBps` and `retirementPercentBps` are whole bps; `taxModel` rates keep two decimals (`912.34`). Retirement is pre-tax.
+
+```
+ret      = round(gross × retirementPercentBps / 10000)
+taxable  = gross − ret
+flat mode (no taxModel):
+  tax    = round(taxable × taxPercentBps / 10000)
+model mode (taxModel present):
+  federal = max(0, round(taxable × federalRateBps / 10000) − federalOffset)
+  flat    = round(gross × flatRateBps / 10000)             # on FULL gross
+  tax     = federal + flat + fixedDeductions
+  taxPercentBps = taxable > 0 ? round(tax × 10000 / taxable) : 0   # derived; clamp for display only
+takeHome = taxable − tax + reimbursement
+```
+
+- Model mode: the header tax % is a read-only span (`budget-comp-value-derived`). Change `taxModel` in frontmatter instead.
+- Header order: `Gross − Retirement (% = $) − Tax (% = $) + Reimb = Take-home | Allocated $ (n%) | Remaining/Over Budget $`.
+- Checks: flat gross 1000, tax 2500, ret 1000 → tax 225, take-home 675. The model example above → federal 130, flat 100, fixed 5, tax 235, 2611 bps, take-home 685.
+- Migration on parse (version missing, 1, or 2). v2 applied tax to gross, so rescale to keep take-home: `taxBps_v3 = taxable > 0 ? clamp(round(gross × taxBps_v2 / taxable), 0, 10000) : taxBps_v2`.
+- v1 `deductions[]` convert to v2 percents first. The file becomes v3 only on the next edit. Integer bps can move take-home by cents (v2 1000/2500/1000 = 650 → v3 2778 bps = 649.98). Versions above 3 parse as 3.
+- Next-month clone keeps gross, both percents, and `taxModel`. It drops `reimbursement` and shifts `paycheckDate` into the new month.
+- Invariants: normalize before compute; `reimbursement` is absent or > 0; top-level `income` and `compensation.computed` are write-only caches (never use them as input); same `BudgetData` → identical bytes.
+
+## Build, test, deploy
+
+```bash
+npm install
+npm test          # vitest run (node env; header tests opt into jsdom)
+npm run build     # production, minified main.js
+npm run dev       # watch build with inline sourcemaps (also writes main.js)
+```
+
+- `main.js` is committed. After any `src/` change, run `npm run build` before you commit.
+- Vault path order (Makefile and `scripts/verify-plugin-copy.mjs`): `VAULT` env → `.vault-path` → a built-in default path.
+- `make deploy`: build, then copy `main.js`, `manifest.json`, `styles.css` to `<vault>/.obsidian/plugins/budgetbase/`; prints version and `main.js` sha256. It writes plugin files in the vault, never notes.
+- `make verify-deploy`: `main.js`/`styles.css` sha256 and manifest version must match; exits 1 on mismatch.
+- `make diagnose-mobile-stale`: read-only; prints deployed version and hash, and greps for the `Edit gross pay` marker.
+- Mobile-ready release: `make release-mobile-ready` (same as `npm run deploy:mobile-ready`) bumps the manifest patch version (`node scripts/bump-manifest-version.mjs --set x.y.z` for an exact one), deploys, and verifies.
+  Then let Obsidian Sync finish on desktop, open the phone, and wait for sync. If the UI is stale, disable and enable the plugin on the phone, or force-quit the app.
+
+## Obsidian CLI dev loop
+
+The `obsidian` CLI (v1.13.x) talks to the running desktop app over a local socket. Obsidian must be open.
+
+- Pass the vault on every call: `obsidian vault=<name> <command>`. `obsidian vaults verbose` prints names and paths; match the path in `.vault-path`. `obsidian vault=<name> vault info=path` prints one path.
+- The exit code is always 0. Detect failure from output text such as `Error: …` or `Vault not found.`.
+- Prefer `vault info=path` over bare `vault`; bare `vault` has hung after printing. Run CLI calls sequentially.
+- Sandbox: a sandboxed call can print `The CLI is unable to find Obsidian` because it cannot reach `~/.obsidian-cli.sock`. That alone does not prove Obsidian is closed; retry the same command outside the sandbox.
+
+Loop, with `V=<vault name>`:
+
+1. `npm test`
+2. `npm run build`
+3. `make deploy`
+4. `make verify-deploy`
+5. `obsidian vault="$V" dev:debug on` — required before `dev:console` captures anything. Otherwise: `Error: Debugger not attached. Use "dev:debug on" to start capturing console messages.`
+6. `obsidian vault="$V" dev:errors clear` — a plugin reload does not clear old errors.
+7. `obsidian vault="$V" plugin:reload id=budgetbase` → `Reloaded: budgetbase`. This closes all dashboard tabs (`onunload` detaches them).
+8. `obsidian vault="$V" dev:errors`, then `obsidian vault="$V" dev:console level=error` (or `limit=50`).
+9. `obsidian vault="$V" open path=<budget-note.md>` — the file-open handler shows it as the dashboard.
+10. Inspect: `dev:dom selector=".budgetbase-dashboard-root" text` (also `total`, `inner`, `all`, `attr=`, `css=`); `dev:css selector=".budget-equation-line" prop=gap`;
+    `dev:screenshot path="$TMPDIR/budgetbase.png"` (absolute path, 1920x1080 whole window; scratch dir only, never the vault or repo). `dev:mobile on` / `off` emulates the mobile layout on desktop.
+11. `obsidian vault="$V" dev:debug off`
+
+Read-only inspection (prefix each with `obsidian vault="$V"`):
+
+- `plugin id=budgetbase` (TSV with version and enabled) · `plugins:enabled filter=community versions` · `tabs ids` · `workspace`
+- `commands filter=budgetbase` → `budgetbase:create-budget` (writes a new note) and `budgetbase:open-budget-view` (can create a note if none is found). Run them with `command id=<id>` only when that write is intended.
+- `eval code="app.workspace.getLeavesOfType('budgetbase-dashboard').map(l=>l.view.file?.path)"` → `=> [...]`. Use only read-only expressions.
+- `files folder=<dir>` · `read path=<note.md>` · `properties path=<note.md>` · `property:read name=income path=<note.md>` · `search:context query=<text> path=<dir>`
+
+Never run these against the real vault without the owner's explicit OK: `create`, `append`, `prepend`, `property:set`, `property:remove`, `delete`, `move`, `rename`, `plugin:enable`, `plugin:disable`, `plugin:install`, `plugin:uninstall`, `reload` (vault), `restart` (app), `command id=budgetbase:*`, and any `eval` that changes state. Edits in the dashboard UI also write the note.
+
+## Conventions
+
+- Header tests pin the DOM: `budget-comp-edit-slot` wraps either `budget-comp-read-proxy` (read) or the input (edit). Keep those classes, the `budget-equation-term-*` classes, blur-commit, Enter→blur, Escape→cancel, `enterKeyHint="done"`, and no `inputmode`.
+- If you add or remove an equation operator, update the operator-count test in `BudgetHeader.test.tsx`.
+- Keep the aria-label `Edit gross pay`. `make diagnose-mobile-stale` greps the deployed bundle for it.
+- YAML in fixtures and docs: 2-space indent, block style only. No flow syntax (`[a, b]`, `{k: v}`), anchors, or block scalars; the fallback parser rejects them.
+- A new frontmatter field needs parse, normalize, serialize (fixed order), passthrough, next-month clone, and round-trip tests.
+- Commit messages are plain and describe the change. No AI attribution or co-author lines.
+- Do not commit or push unless asked.

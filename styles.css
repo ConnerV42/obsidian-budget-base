@@ -730,6 +730,14 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   outline-offset: 1px;
 }
 
+/* Tax % derived from a frontmatter tax model: read-only, hint on hover. */
+.budget-comp-value-derived {
+  cursor: help;
+  color: var(--text-muted);
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
 .budget-equation-paren,
 .budget-equation-equals {
   display: inline-flex;

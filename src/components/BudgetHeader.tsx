@@ -16,7 +16,7 @@ interface BudgetHeaderProps {
   onPaycheckDateUpdate: (paycheckDate: string | undefined) => void;
 }
 
-type EditableCompensationField = 'gross' | 'taxPercentBps' | 'retirementPercentBps';
+type EditableCompensationField = 'gross' | 'taxPercentBps' | 'retirementPercentBps' | 'reimbursement';
 const YEAR_MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const YEAR_MONTH_DAY_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
@@ -195,9 +195,16 @@ export function BudgetHeader({
   };
 
   const beginCompensationEdit = (field: EditableCompensationField) => {
-    const value = compensation[field];
     setEditingField(field);
-    setEditValue(field === 'gross' ? value.toFixed(2) : formatPercentBps(value));
+    if (field === 'gross') {
+      setEditValue(compensation.gross.toFixed(2));
+      return;
+    }
+    if (field === 'reimbursement') {
+      setEditValue((compensation.reimbursement ?? 0).toFixed(2));
+      return;
+    }
+    setEditValue(formatPercentBps(compensation[field]));
   };
 
   const commitCompensationEdit = () => {
@@ -209,6 +216,16 @@ export function BudgetHeader({
       const nextGross = parseAmountInput(editValue);
       if (nextGross !== compensation.gross) {
         onCompensationChange((prev) => ({ ...prev, gross: nextGross }));
+      }
+      clearCompensationEditState();
+      return;
+    }
+
+    if (editingField === 'reimbursement') {
+      const nextReimbursement = parseAmountInput(editValue);
+      if (nextReimbursement !== (compensation.reimbursement ?? 0)) {
+        // Zero is stored as "absent" by normalizeCompensation downstream.
+        onCompensationChange((prev) => ({ ...prev, reimbursement: nextReimbursement }));
       }
       clearCompensationEditState();
       return;
@@ -416,29 +433,6 @@ export function BudgetHeader({
               <span className="budget-equation-glyph-value">-</span>
             </span>
 
-            <span className="budget-equation-term budget-equation-term-tax">
-              <span className="budget-equation-inline-label">Tax</span>
-              <span className="budget-equation-inline-group">
-                <span className="budget-equation-paren" aria-hidden="true">(</span>
-                {renderEditableCompValue(
-                  'taxPercentBps',
-                  formatPercentRead(compensation.taxPercentBps),
-                  'Tax percent',
-                  'Edit tax percent',
-                  7,
-                  'budget-comp-input-inline-percent'
-                )}
-                <span className="budget-equation-equals" aria-hidden="true">=</span>
-                <span className="budget-equation-inline-value">{formatCurrencyRead(compensationComputation.taxAmount)}</span>
-                <span className="budget-equation-paren" aria-hidden="true">)</span>
-              </span>
-            </span>
-
-            <span className="budget-equation-glyph budget-equation-op" aria-hidden="true">
-              <span className="budget-equation-glyph-label" />
-              <span className="budget-equation-glyph-value">-</span>
-            </span>
-
             <span className="budget-equation-term budget-equation-term-retirement">
               <span className="budget-equation-inline-label">Retirement</span>
               <span className="budget-equation-inline-group">
@@ -454,6 +448,59 @@ export function BudgetHeader({
                 <span className="budget-equation-equals" aria-hidden="true">=</span>
                 <span className="budget-equation-inline-value">{formatCurrencyRead(compensationComputation.retirementAmount)}</span>
                 <span className="budget-equation-paren" aria-hidden="true">)</span>
+              </span>
+            </span>
+
+            <span className="budget-equation-glyph budget-equation-op" aria-hidden="true">
+              <span className="budget-equation-glyph-label" />
+              <span className="budget-equation-glyph-value">-</span>
+            </span>
+
+            <span className="budget-equation-term budget-equation-term-tax">
+              <span className="budget-equation-inline-label">Tax</span>
+              <span className="budget-equation-inline-group">
+                <span className="budget-equation-paren" aria-hidden="true">(</span>
+                {compensationComputation.isTaxDerived ? (
+                  <span className="budget-comp-edit-slot">
+                    <span
+                      className="budget-comp-value budget-equation-inline-value budget-comp-value-derived"
+                      title="Derived from the payroll tax model in this note's frontmatter"
+                      aria-label="Tax percent (derived)"
+                    >
+                      {formatPercentRead(compensationComputation.taxPercentBps)}
+                    </span>
+                  </span>
+                ) : (
+                  renderEditableCompValue(
+                    'taxPercentBps',
+                    formatPercentRead(compensation.taxPercentBps),
+                    'Tax percent',
+                    'Edit tax percent',
+                    7,
+                    'budget-comp-input-inline-percent'
+                  )
+                )}
+                <span className="budget-equation-equals" aria-hidden="true">=</span>
+                <span className="budget-equation-inline-value">{formatCurrencyRead(compensationComputation.taxAmount)}</span>
+                <span className="budget-equation-paren" aria-hidden="true">)</span>
+              </span>
+            </span>
+
+            <span className="budget-equation-glyph budget-equation-op" aria-hidden="true">
+              <span className="budget-equation-glyph-label" />
+              <span className="budget-equation-glyph-value">+</span>
+            </span>
+
+            <span className="budget-equation-term budget-equation-term-reimbursement">
+              <span className="budget-equation-inline-label">Reimb</span>
+              <span className="budget-equation-inline-group">
+                {renderEditableCompValue(
+                  'reimbursement',
+                  formatCurrencyRead(compensationComputation.reimbursement),
+                  'Reimbursement',
+                  'Edit reimbursement',
+                  14
+                )}
               </span>
             </span>
 

@@ -3,7 +3,12 @@
  */
 import { normalizeTag, normalizeTagColorMap } from './tagUtils';
 import { parseYamlObject, stringifyYamlObject } from './yamlAdapter';
-import { computeCompensation, normalizeCompensation } from './compensation';
+import {
+  COMPENSATION_VERSION,
+  computeCompensation,
+  convertGrossBasisTaxPercentBps,
+  normalizeCompensation
+} from './compensation';
 
 export interface BudgetItem {
   tag: string;      // vault, roth, bill, sub, flex, etc.
@@ -17,16 +22,30 @@ export interface BudgetCategory {
 }
 
 export interface CompensationComputedData {
+  taxableIncome: number;
   taxAmount: number;
   retirementAmount: number;
   takeHome: number;
 }
 
+/**
+ * Optional payroll tax model. When present the header tax percent is derived
+ * from this model instead of being edited directly.
+ */
+export interface PayrollTaxModel {
+  federalRateBps: number;   // applied to taxable pay (gross − retirement); 0..10000
+  federalOffset: number;    // dollars subtracted after the rate; federal = max(0, rate×taxable − offset)
+  flatRateBps: number;      // applied to FULL gross (FICA-style programs); 0..10000
+  fixedDeductions: number;  // dollars, flat per paycheck, folded into the tax term; ≥ 0
+}
+
 export interface CompensationData {
-  version: 2;
+  version: 3;
   gross: number;
-  taxPercentBps: number;
-  retirementPercentBps: number;
+  taxPercentBps: number;         // flat-mode input; derived effective rate in model mode
+  retirementPercentBps: number;  // pre-tax; retirement reduces taxable pay
+  reimbursement?: number;        // non-taxable add-back in dollars; undefined means 0
+  taxModel?: PayrollTaxModel;    // present ⇒ model mode
   computed?: CompensationComputedData;
 }
 
@@ -54,6 +73,7 @@ interface BudgetFrontmatterPassthrough {
   layout?: Record<string, unknown>;
   compensation?: {
     topLevel?: Record<string, unknown>;
+    taxModel?: Record<string, unknown>;
   };
 }
 
@@ -74,8 +94,16 @@ const KNOWN_COMPENSATION_KEYS = new Set([
   'gross',
   'taxPercentBps',
   'retirementPercentBps',
+  'reimbursement',
+  'taxModel',
   'computed',
   'deductions'
+]);
+const KNOWN_TAX_MODEL_KEYS = new Set([
+  'federalRateBps',
+  'federalOffset',
+  'flatRateBps',
+  'fixedDeductions'
 ]);
 const YEAR_MONTH_DAY_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
@@ -131,7 +159,7 @@ function hasRecordEntries(value: Record<string, unknown> | undefined): boolean {
 function hasCompensationPassthroughEntries(
   value: BudgetFrontmatterPassthrough['compensation'] | undefined
 ): boolean {
-  return hasRecordEntries(value?.topLevel);
+  return hasRecordEntries(value?.topLevel) || hasRecordEntries(value?.taxModel);
 }
 
 /**
@@ -194,6 +222,41 @@ function parseLegacyCompensationPercents(compensationRaw: Record<string, unknown
   return { taxPercentBps, retirementPercentBps };
 }
 
+function parseCompensationVersion(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+interface ParsedTaxModelResult {
+  taxModel?: PayrollTaxModel;
+  passthrough?: Record<string, unknown>;
+}
+
+function parseTaxModelData(raw: unknown): ParsedTaxModelResult {
+  const taxModelRaw = asRecord(raw);
+  if (!taxModelRaw) {
+    return {};
+  }
+
+  const passthrough: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(taxModelRaw)) {
+    if (!KNOWN_TAX_MODEL_KEYS.has(key)) {
+      passthrough[key] = value;
+    }
+  }
+
+  return {
+    taxModel: {
+      federalRateBps: Number(taxModelRaw.federalRateBps ?? 0),
+      federalOffset: parseAmount(String(taxModelRaw.federalOffset ?? 0)),
+      flatRateBps: Number(taxModelRaw.flatRateBps ?? 0),
+      fixedDeductions: parseAmount(String(taxModelRaw.fixedDeductions ?? 0))
+    },
+    passthrough: hasRecordEntries(passthrough) ? passthrough : undefined
+  };
+}
+
 function parseCompensationData(raw: unknown): ParsedCompensationResult {
   const compensationRaw = asRecord(raw);
   if (!compensationRaw) {
@@ -207,24 +270,49 @@ function parseCompensationData(raw: unknown): ParsedCompensationResult {
     }
   }
 
+  const parsedTaxModel = parseTaxModelData(compensationRaw.taxModel);
+  if (
+    !parsedTaxModel.taxModel
+    && compensationRaw.taxModel !== undefined
+    && compensationRaw.taxModel !== null
+  ) {
+    // Not a mapping: keep the raw value verbatim rather than dropping it.
+    passthroughTopLevel.taxModel = compensationRaw.taxModel;
+  }
+
   const hasLegacyDeductions = Array.isArray(compensationRaw.deductions)
     && !Object.prototype.hasOwnProperty.call(compensationRaw, 'taxPercentBps')
     && !Object.prototype.hasOwnProperty.call(compensationRaw, 'retirementPercentBps');
 
-  const legacyPercents = hasLegacyDeductions
+  const percents = hasLegacyDeductions
     ? parseLegacyCompensationPercents(compensationRaw)
     : { taxPercentBps: Number(compensationRaw.taxPercentBps ?? 0), retirementPercentBps: Number(compensationRaw.retirementPercentBps ?? 0) };
 
+  const gross = parseAmount(String(compensationRaw.gross ?? 0));
+
+  // Versions 1 and 2 (and files with no version) applied the tax percent to full
+  // gross. Version 3 applies it to taxable pay (gross − retirement), so convert
+  // the percent to preserve take-home. Unknown future versions are treated as 3.
+  const version = parseCompensationVersion(compensationRaw.version);
+  const needsGrossBasisMigration = version === undefined || version < COMPENSATION_VERSION;
+  const taxPercentBps = needsGrossBasisMigration
+    ? convertGrossBasisTaxPercentBps(gross, percents.taxPercentBps, percents.retirementPercentBps)
+    : percents.taxPercentBps;
+
   const normalizedCompensation = normalizeCompensation({
-    version: 2,
-    gross: parseAmount(String(compensationRaw.gross ?? 0)),
-    taxPercentBps: legacyPercents.taxPercentBps,
-    retirementPercentBps: legacyPercents.retirementPercentBps
+    version: COMPENSATION_VERSION,
+    gross,
+    taxPercentBps,
+    retirementPercentBps: percents.retirementPercentBps,
+    reimbursement: parseAmount(String(compensationRaw.reimbursement ?? 0)),
+    taxModel: parsedTaxModel.taxModel
   });
 
-  const passthrough: BudgetFrontmatterPassthrough['compensation'] | undefined = hasRecordEntries(passthroughTopLevel)
+  const hasPassthrough = hasRecordEntries(passthroughTopLevel) || Boolean(parsedTaxModel.passthrough);
+  const passthrough: BudgetFrontmatterPassthrough['compensation'] | undefined = hasPassthrough
     ? {
-      topLevel: hasRecordEntries(passthroughTopLevel) ? passthroughTopLevel : undefined
+      topLevel: hasRecordEntries(passthroughTopLevel) ? passthroughTopLevel : undefined,
+      taxModel: parsedTaxModel.passthrough
     }
     : undefined;
 
@@ -424,18 +512,37 @@ export function serializeBudgetMarkdown(data: BudgetData): string {
 
   if (normalizedCompensation && compensationComputation) {
     const compensationPassthrough = passthrough?.compensation;
-    frontmatter.compensation = {
+    const compensationBlock: Record<string, unknown> = {
       ...(compensationPassthrough?.topLevel || {}),
-      version: 2,
+      version: COMPENSATION_VERSION,
       gross: normalizedCompensation.gross,
-      taxPercentBps: normalizedCompensation.taxPercentBps,
-      retirementPercentBps: normalizedCompensation.retirementPercentBps,
-      computed: {
-        taxAmount: Number(compensationComputation.taxAmount.toFixed(2)),
-        retirementAmount: Number(compensationComputation.retirementAmount.toFixed(2)),
-        takeHome: Number(compensationComputation.takeHome.toFixed(2))
-      }
+      // Effective rate: equals the input in flat mode, derived in model mode.
+      taxPercentBps: compensationComputation.taxPercentBps,
+      retirementPercentBps: normalizedCompensation.retirementPercentBps
     };
+
+    if (normalizedCompensation.reimbursement !== undefined && normalizedCompensation.reimbursement > 0) {
+      compensationBlock.reimbursement = normalizedCompensation.reimbursement;
+    }
+
+    if (normalizedCompensation.taxModel) {
+      compensationBlock.taxModel = {
+        ...(compensationPassthrough?.taxModel || {}),
+        federalRateBps: normalizedCompensation.taxModel.federalRateBps,
+        federalOffset: normalizedCompensation.taxModel.federalOffset,
+        flatRateBps: normalizedCompensation.taxModel.flatRateBps,
+        fixedDeductions: normalizedCompensation.taxModel.fixedDeductions
+      };
+    }
+
+    compensationBlock.computed = {
+      taxableIncome: Number(compensationComputation.taxableIncome.toFixed(2)),
+      taxAmount: Number(compensationComputation.taxAmount.toFixed(2)),
+      retirementAmount: Number(compensationComputation.retirementAmount.toFixed(2)),
+      takeHome: Number(compensationComputation.takeHome.toFixed(2))
+    };
+
+    frontmatter.compensation = compensationBlock;
   }
 
   const normalizedTagColors = normalizeTagColorMap(data.tagColors);
