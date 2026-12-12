@@ -39,7 +39,8 @@ export function addBudgetDashboardPaneMenuItems<TFile extends BudgetDashboardPan
       { title: 'Sort items: $ High to Low', sortBy: 'amount-desc' },
       { title: 'Sort items: $ Low to High', sortBy: 'amount-asc' },
       { title: 'Sort items: Tag (A to Z)', sortBy: 'tag' },
-      { title: 'Sort items: Name (A to Z)', sortBy: 'name' }
+      { title: 'Sort items: Name (A to Z)', sortBy: 'name' },
+      { title: 'Sort items: Account (A to Z)', sortBy: 'account' }
     ];
 
     for (const sortAction of sortMenuItems) {

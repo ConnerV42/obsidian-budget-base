@@ -14,6 +14,22 @@ export interface BudgetItem {
   tag: string;      // vault, roth, bill, sub, flex, etc.
   name: string;     // Display name
   amount: number;   // Dollar amount
+  account?: string; // Account the money is drawn from; absent when not set
+}
+
+export type BudgetItemField = 'tag' | 'name' | 'account' | 'amount';
+
+/**
+ * Normalize an account label: strip invisible characters, collapse whitespace, trim.
+ * Case is kept as typed. Returns undefined when nothing is left.
+ */
+export function normalizeAccount(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return normalized.length > 0 ? normalized : undefined;
 }
 
 export interface BudgetCategory {
@@ -169,6 +185,159 @@ function parseAmount(str: string): number {
   // Remove $, commas, and whitespace, then parse
   const cleaned = str.replace(/[$,\s]/g, '');
   return parseFloat(cleaned) || 0;
+}
+
+const ITEM_TABLE_HEADER = '| Item | Tag | Account | Amount |';
+const ITEM_TABLE_SEPARATOR = '| --- | --- | --- | --- |';
+const LEGACY_ACCOUNT_SEPARATOR = ' - ';
+const DEFAULT_ITEM_TAG = 'Item';
+
+interface ItemTableColumns {
+  name: number;
+  amount: number;
+  tag: number;      // -1 when the table has no such column
+  account: number;  // -1 when the table has no such column
+}
+
+/**
+ * Split a Markdown table row into trimmed cells. `\|` is a literal pipe.
+ * Returns null when the line is not a table row.
+ */
+function splitTableRow(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('|')) return null;
+
+  const cells: string[] = [];
+  let current = '';
+  for (let i = 1; i < trimmed.length; i++) {
+    const char = trimmed[i];
+    if (char === '\\' && trimmed[i + 1] === '|') {
+      current += '|';
+      i++;
+      continue;
+    }
+    if (char === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += char;
+  }
+
+  // Tolerate a row without the closing pipe.
+  if (current.trim().length > 0) {
+    cells.push(current.trim());
+  }
+
+  return cells;
+}
+
+/**
+ * Map header cells to item fields by name, so column order does not matter.
+ * Returns null when the row is not an item table header.
+ */
+function resolveItemTableColumns(headerCells: string[]): ItemTableColumns | null {
+  const labels = headerCells.map((cell) => cell.toLowerCase());
+  const name = labels.indexOf('item');
+  const amount = labels.indexOf('amount');
+  if (name === -1 || amount === -1) return null;
+
+  return {
+    name,
+    amount,
+    tag: labels.indexOf('tag'),
+    account: labels.indexOf('account')
+  };
+}
+
+function isTableSeparatorRow(cells: string[]): boolean {
+  return cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell));
+}
+
+function parseItemTableRow(cells: string[], columns: ItemTableColumns): BudgetItem | null {
+  const name = (cells[columns.name] ?? '').trim();
+  // Skip if name is empty (malformed)
+  if (!name) return null;
+
+  const item: BudgetItem = {
+    tag: (columns.tag >= 0 ? cells[columns.tag] ?? '' : '').trim() || DEFAULT_ITEM_TAG,
+    name,
+    amount: parseAmount(cells[columns.amount] ?? '')
+  };
+
+  const account = columns.account >= 0 ? normalizeAccount(cells[columns.account]) : undefined;
+  if (account) {
+    item.account = account;
+  }
+
+  return item;
+}
+
+/**
+ * Parse a legacy list item: `- [tag] Name: amount`.
+ * The last colon splits name and amount, so names can contain colons
+ * (e.g. "Netflix: 4K Plan: 20"). A trailing ` - Account` on the name was the
+ * hand-written convention for the paying account before the Account column.
+ */
+function parseLegacyItemLine(line: string): BudgetItem | null {
+  const itemTagMatch = line.match(/^[-\t]\s*\[([^\]]+)\]\s+(.+)/);
+  if (!itemTagMatch) return null;
+
+  const tag = itemTagMatch[1].trim();
+  if (!tag) return null;
+  const rest = itemTagMatch[2].trim();
+
+  // Find the last colon to split name and amount
+  const lastColonIndex = rest.lastIndexOf(':');
+  if (lastColonIndex === -1) return null;
+
+  const fullName = rest.slice(0, lastColonIndex).trim();
+  // Skip if name is empty (malformed)
+  if (!fullName) return null;
+
+  // Parse amount (handles $, commas, negatives)
+  const amount = parseAmount(rest.slice(lastColonIndex + 1).trim());
+
+  const separatorIndex = fullName.lastIndexOf(LEGACY_ACCOUNT_SEPARATOR);
+  if (separatorIndex > 0) {
+    const name = fullName.slice(0, separatorIndex).trim();
+    const account = normalizeAccount(fullName.slice(separatorIndex + LEGACY_ACCOUNT_SEPARATOR.length));
+    if (name && account) {
+      return { tag, name, amount, account };
+    }
+  }
+
+  return { tag, name: fullName, amount };
+}
+
+function formatTableCell(value: string): string {
+  return value
+    .replace(/\s*\n\s*/g, ' ')
+    .trim()
+    .replace(/\|/g, '\\|');
+}
+
+/**
+ * Serialize categories as the note body: one item table per `## Category`.
+ * All four columns are always written, in this order.
+ */
+export function serializeBudgetCategories(categories: BudgetCategory[]): string {
+  let content = '';
+  for (const category of categories) {
+    content += `## ${category.name}\n\n`;
+    content += `${ITEM_TABLE_HEADER}\n${ITEM_TABLE_SEPARATOR}\n`;
+    for (const item of category.items) {
+      const cells = [
+        formatTableCell(item.name),
+        formatTableCell(item.tag) || DEFAULT_ITEM_TAG,
+        formatTableCell(normalizeAccount(item.account) ?? ''),
+        String(item.amount)
+      ];
+      content += `| ${cells.join(' | ')} |\n`;
+    }
+    content += '\n';
+  }
+  return content;
 }
 
 interface ParsedCompensationResult {
@@ -426,9 +595,12 @@ export function parseBudgetMarkdown(content: string): BudgetData | null {
   const categories: BudgetCategory[] = [];
   
   let currentCategory: BudgetCategory | null = null;
-  
+  // Column layout of the item table being read; null when not inside a table.
+  let tableColumns: ItemTableColumns | null = null;
+  let expectTableSeparator = false;
+
   const lines = body.split('\n');
-  
+
   for (const line of lines) {
     // Check for category header (## Category Name)
     const categoryMatch = line.match(/^##\s+(.+)/);
@@ -440,31 +612,42 @@ export function parseBudgetMarkdown(content: string): BudgetData | null {
         name: categoryMatch[1].trim(),
         items: []
       };
+      tableColumns = null;
+      expectTableSeparator = false;
       continue;
     }
 
-    // Check for item (- [tag] Name: amount)
-    // Use lastIndexOf to handle names with colons (e.g., "Netflix: 4K Plan: 20")
-    const itemTagMatch = line.match(/^[-\t]\s*\[([^\]]+)\]\s+(.+)/);
-    if (itemTagMatch && currentCategory) {
-      const tag = itemTagMatch[1].trim();
-      if (!tag) continue;
-      const rest = itemTagMatch[2].trim();
-      
-      // Find the last colon to split name and amount
-      const lastColonIndex = rest.lastIndexOf(':');
-      if (lastColonIndex === -1) continue;
-      
-      const name = rest.slice(0, lastColonIndex).trim();
-      const amountStr = rest.slice(lastColonIndex + 1).trim();
-      
-      // Parse amount (handles $, commas, negatives)
-      const amount = parseAmount(amountStr);
-      
-      // Skip if name is empty (malformed)
-      if (!name) continue;
-      
-      currentCategory.items.push({ tag, name, amount });
+    // Check for an item table row (| Item | Tag | Account | Amount |)
+    const tableCells = splitTableRow(line);
+    if (tableCells) {
+      if (!currentCategory) continue;
+
+      if (!tableColumns) {
+        tableColumns = resolveItemTableColumns(tableCells);
+        expectTableSeparator = tableColumns !== null;
+        continue;
+      }
+
+      if (expectTableSeparator) {
+        expectTableSeparator = false;
+        if (isTableSeparatorRow(tableCells)) continue;
+      }
+
+      const item = parseItemTableRow(tableCells, tableColumns);
+      if (item) {
+        currentCategory.items.push(item);
+      }
+      continue;
+    }
+
+    // Any other line ends the current table.
+    tableColumns = null;
+    expectTableSeparator = false;
+
+    // Check for a legacy list item (- [tag] Name: amount)
+    const item = parseLegacyItemLine(line);
+    if (item && currentCategory) {
+      currentCategory.items.push(item);
     }
   }
 
@@ -581,15 +764,7 @@ export function serializeBudgetMarkdown(data: BudgetData): string {
     frontmatter.chart = nextChart;
   }
 
-  let content = `---\n${stringifyYamlObject(frontmatter).trimEnd()}\n---\n\n`;
-  for (const category of data.categories) {
-    content += `## ${category.name}\n`;
-    for (const item of category.items) {
-      content += `- [${item.tag}] ${item.name}: ${item.amount}\n`;
-    }
-    content += '\n';
-  }
-  return content;
+  return `---\n${stringifyYamlObject(frontmatter).trimEnd()}\n---\n\n${serializeBudgetCategories(data.categories)}`;
 }
 
 /**

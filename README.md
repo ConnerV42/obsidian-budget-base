@@ -114,26 +114,18 @@ month: 2026-02
 income: 5000
 ---
 
-## Savings
-- [vault] Emergency Fund: 500
-- [vault] Vacation Fund: 200
+## Items
 
-## Investments
-- [roth] Roth IRA: 250
-- [taxable] Taxable Brokerage: 50
-
-## Fixed Expenses
-- [bill] Rent: 1500
-- [bill] Car Payment: 300
-
-## Subscriptions
-- [sub] Streaming: 15
-- [sub] Music: 12
-
-## Discretionary
-- [flex] Groceries: 400
-- [flex] Dining Out: 150
+| Item | Tag | Account | Amount |
+| --- | --- | --- | --- |
+| Emergency Fund | vault |  | 500 |
+| Roth IRA | roth | Checking | 250 |
+| Rent | bill | Checking | 1500 |
+| Streaming | sub | Credit Card | 15 |
+| Groceries | flex |  | 400 |
 ```
+
+Each `## Heading` holds one table. `Account` is optional: it names the account the money is drawn from. Notes that use the older list form (`- [tag] Name: amount`) still open; the plugin rewrites them as a table on the first edit.
 
 ### Compensation (take-home equation)
 
@@ -218,10 +210,11 @@ Notes with `compensation.version` 1 or 2 (or no version) applied the tax percent
 ### Interaction
 
 - **Edit amounts** — Click any dollar value to edit inline
-- **Add items** — Click "+ Add item" at the bottom of any category
+- **Add items** — Click "+ Add item" at the bottom of the list
+- **Set an account** — Click the Account cell of an item; accounts already used in the note are suggested
+- **Sort items** — Click a column header (Item, Account, Amount), or use the pane menu (`...`)
 - **Delete items** — Hover and click the × button
 - **Reorder items** — Drag by the ⋮⋮ handle
-- **Collapse categories** — Click the category header
 - **Open chart on mobile** — Tap the mini pie icon on the right edge to switch between `List` and `Chart`
 - **Open source note** — Open the dashboard pane menu (`...`) and choose **Open budget source note**
 - **Create next month** — Open the dashboard pane menu (`...`) and choose **Create next month budget**

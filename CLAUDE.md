@@ -25,7 +25,8 @@ Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `
 | `src/views/BudgetDashboardView.ts`, `budgetDashboardPaneMenu.ts` | `FileView` host rendering into `.budgetbase-dashboard-root`; pane menu (`...`): sort, open source note, next month. |
 | `src/components/BudgetView.tsx` | Root UI: header, item list, chart, splitter, mobile list/chart toggle, pinch scale, conflict banner. |
 | `src/components/BudgetHeader.tsx` | Date title and the compensation equation with inline edit slots. |
-| `src/components/ItemList.tsx`, `AllocationPieChart.tsx` | Items (inline edit, drag reorder, add, delete) and the donut chart. |
+| `src/sorting.ts` | Item sort options, `detectItemSort` (which sort the list is in now), `sortBudgetData`. |
+| `src/components/ItemList.tsx`, `AllocationPieChart.tsx` | Items (column header sort, inline edit, account suggestions, drag reorder, add, delete) and the donut chart. |
 | `src/settings.ts`, `src/mobileUiScale.ts`, `styles.css` | Settings tab; mobile scale clamp (0.5–1.35); all styles (mobile rules in `@media (max-width: 768px), (pointer: coarse)`). |
 
 ### Note format (v3, synthetic)
@@ -56,13 +57,21 @@ compensation:
     takeHome: 685
 ---
 
-## Fixed Expenses
-- [bill] Rent: 500
+## Items
+
+| Item | Tag | Account | Amount |
+| --- | --- | --- | --- |
+| Rent | Bill | Checking | 500 |
+| Savings | Vault |  | 200 |
 ```
 
 - Optional maps `tagColors` (keys normalized, e.g. `Bill: "#dc2626"`), `layout.splitRatio`, and `chart.size` follow `compensation`.
-- `## Name` starts a category. Items are `- [tag] Name: amount`. The last colon splits name and amount, so names can contain colons; `$` and commas are stripped. Lines before the first `##` are ignored.
-- The dashboard shows one flat item list. A pane-menu sort rewrites the body into a single `## Items` category.
+- `## Name` starts a category. Each category holds one Markdown table with the columns `Item | Tag | Account | Amount`, always written in that order. Lines before the first `##` are ignored, and body lines that are not items are dropped on the next write.
+- The Markdown is for LLMs to read; the owner edits only through the dashboard. Keep the body self-describing. Compatibility with older plugin versions is not a goal.
+- Parse maps columns by header name (any order, any letter case). `Item` and `Amount` are required; a missing or empty `Tag` becomes `Item`. `\|` is a literal pipe in a cell. `$` and commas are stripped from amounts. Rows without a name are skipped. Unknown columns are dropped.
+- `Account` is optional: the account the money is drawn from. `BudgetItem.account` is absent when the cell is empty, never `''`. `normalizeAccount` trims and collapses whitespace and keeps letter case.
+- Legacy list items `- [tag] Name: amount` still parse (the last colon splits name and amount). On those lines only, a trailing ` - Account` on the name becomes the account. The first write converts the note to tables.
+- The dashboard shows one flat item list. Any item edit or sort rewrites the body into a single `## Items` category. A sort (column header click or pane menu) is a one-time reorder of the note; the header arrow comes from `detectItemSort`, not from stored state.
 - Without a `compensation` block the header shows zeros, allocations are locked, and the first header edit creates the block.
 - Unknown keys (top level, `compensation`, `taxModel`, `tagColors`, `chart`, `layout`) are kept and written before the known keys.
 
@@ -156,5 +165,6 @@ Never run these against the real vault without the owner's explicit OK: `create`
 - Keep the aria-label `Edit gross pay`. `make diagnose-mobile-stale` greps the deployed bundle for it.
 - YAML in fixtures and docs: 2-space indent, block style only. No flow syntax (`[a, b]`, `{k: v}`), anchors, or block scalars; the fallback parser rejects them.
 - A new frontmatter field needs parse, normalize, serialize (fixed order), passthrough, next-month clone, and round-trip tests.
+- A new item field needs a table column (header name, fixed position), parse, serialize, the `BudgetItemField` union, sort and detect rules if it sorts, the `ItemList` cell and add row, and byte round-trip tests in `src/itemTable.test.ts`.
 - Commit messages are plain and describe the change. No AI attribution or co-author lines.
 - Do not commit or push unless asked.

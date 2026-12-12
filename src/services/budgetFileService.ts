@@ -1,5 +1,6 @@
 import type { App, TFile } from 'obsidian';
 import { getCurrentMonthBudgetName, orderBudgetFileCandidates } from '../budgetFileSelection';
+import { serializeBudgetCategories, type BudgetCategory } from '../parser';
 
 export interface NewBudgetTemplateSettings {
   defaultIncome: number;
@@ -81,12 +82,11 @@ export class BudgetFileService {
       Discretionary: 'flex'
     };
 
-    let categoryContent = '';
-    for (const category of settings.defaultCategories) {
-      const tag = defaultTags[category] || 'item';
-      categoryContent += `## ${category}\n`;
-      categoryContent += `- [${tag}] Item: 0\n\n`;
-    }
+    const categories: BudgetCategory[] = settings.defaultCategories.map((category) => ({
+      name: category,
+      items: [{ tag: defaultTags[category] || 'item', name: 'Item', amount: 0 }]
+    }));
+    const categoryContent = serializeBudgetCategories(categories);
 
     return `---
 type: budget

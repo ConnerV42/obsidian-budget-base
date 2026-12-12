@@ -1,21 +1,47 @@
 import { h } from 'preact';
 import { useState, useRef, useEffect } from 'preact/hooks';
-import { BudgetItem, getTagColor } from '../parser';
+import { BudgetItem, BudgetItemField, getTagColor, normalizeAccount } from '../parser';
+import { ItemSortOption, detectItemSort } from '../sorting';
 import { normalizeTag } from './tagSelection';
 import { EditCommitGuard } from './editCommitGuard';
+import { AccountSuggestInput, collectAccountOptions } from './AccountSuggest';
 
 interface ItemListProps {
   items: BudgetItem[];
   tagColors: Record<string, string>;
   disabled?: boolean;
   disabledMessage?: string;
-  onItemUpdate: (index: number, field: 'tag' | 'name' | 'amount', value: string | number) => void;
-  onAddItem: (tag: string, name: string, amount: number) => void;
+  onItemUpdate: (index: number, field: BudgetItemField, value: string | number) => void;
+  onAddItem: (tag: string, name: string, amount: number, account?: string) => void;
   onDeleteItem: (index: number) => void;
   onReorderItem: (fromIndex: number, toIndex: number) => void;
+  onSortItems: (sortBy: ItemSortOption) => void;
 }
 
-type EditingField = { index: number; field: 'tag' | 'name' | 'amount' } | null;
+type EditingField = { index: number; field: BudgetItemField } | null;
+
+// Tab moves through the fields of a row in this order.
+const FIELD_ORDER: BudgetItemField[] = ['tag', 'name', 'account', 'amount'];
+
+const EMPTY_NEW_ITEM = { tag: 'Item', name: '', account: '', amount: '0' };
+
+interface SortColumn {
+  label: string;
+  className: string;
+  ascending: ItemSortOption;
+  descending: ItemSortOption;
+  initial: ItemSortOption;
+}
+
+// Each header label sorts its column; a second click reverses the direction.
+const SORT_COLUMNS: Record<'name' | 'account' | 'amount', SortColumn> = {
+  name: { label: 'Item', className: 'budget-item-sort-name', ascending: 'name', descending: 'name-desc', initial: 'name' },
+  account: { label: 'Account', className: 'budget-item-sort-account', ascending: 'account', descending: 'account-desc', initial: 'account' },
+  amount: { label: 'Amount', className: 'budget-item-sort-amount', ascending: 'amount-asc', descending: 'amount-desc', initial: 'amount-desc' }
+};
+
+const getFieldValue = (item: BudgetItem, field: BudgetItemField): string | number =>
+  field === 'account' ? item.account ?? '' : item[field];
 
 // Capitalize first letter of a string
 const capitalizeFirst = (str: string) => {
@@ -46,7 +72,8 @@ export function ItemList({
   onItemUpdate, 
   onAddItem, 
   onDeleteItem, 
-  onReorderItem
+  onReorderItem,
+  onSortItems
 }: ItemListProps) {
   // Get color for tag (custom colors override defaults)
   const getColor = (tag: string) => {
@@ -56,7 +83,7 @@ export function ItemList({
   const [editing, setEditing] = useState<EditingField>(null);
   const [editValue, setEditValue] = useState('');
   const [isAdding, setIsAdding] = useState(false);
-  const [newItem, setNewItem] = useState({ tag: 'Item', name: '', amount: '0' });
+  const [newItem, setNewItem] = useState(EMPTY_NEW_ITEM);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [focusedRowIndex, setFocusedRowIndex] = useState<number | null>(null);
@@ -68,6 +95,14 @@ export function ItemList({
   const listRef = useRef<HTMLDivElement>(null);
   const deleteTimeoutRef = useRef<number | null>(null);
   const editCommitGuardRef = useRef(new EditCommitGuard());
+  // The edit session that is live right now. Handlers from an older render
+  // (a late blur from an input that was replaced) compare against it and stop.
+  const editingRef = useRef<EditingField>(null);
+
+  const stopEditing = () => {
+    editingRef.current = null;
+    setEditing(null);
+  };
 
   const setItemRef = (index: number) => (el: HTMLDivElement | null) => {
     itemRefs.current[index] = el;
@@ -110,32 +145,43 @@ export function ItemList({
     }).format(amount);
   };
 
-  const startEditing = (index: number, field: 'tag' | 'name' | 'amount', currentValue: string | number) => {
+  const startEditing = (index: number, field: BudgetItemField, currentValue: string | number) => {
     if (disabled) return;
     editCommitGuardRef.current.startEditing();
     setFocusedRowIndex(index);
     setPendingDeleteIndex(null);
-    setEditing({ index, field });
+    const nextEditing = { index, field };
+    editingRef.current = nextEditing;
+    setEditing(nextEditing);
     setEditValue(String(currentValue));
   };
 
-  const saveEdit = () => {
+  const commitEdit = (rawValue: string) => {
     if (disabled) return;
-    if (!editing) return;
+    if (!editing || editingRef.current !== editing) return;
     if (!editCommitGuardRef.current.beginCommit()) return;
     
     const { index, field } = editing;
-    let value: string | number = editValue;
+    let value: string | number = rawValue;
     
     if (field === 'amount') {
-      value = parseFloat(editValue.replace(/[^0-9.-]/g, '')) || 0;
+      value = parseFloat(rawValue.replace(/[^0-9.-]/g, '')) || 0;
     } else if (field === 'tag') {
-      value = capitalizeFirst(editValue.trim());
+      value = capitalizeFirst(rawValue.trim());
+    } else if (field === 'account') {
+      // Case is kept as typed. An empty value clears the account.
+      value = normalizeAccount(rawValue) ?? '';
+      if (value === (items[index]?.account ?? '')) {
+        stopEditing();
+        return;
+      }
     }
     
-    setEditing(null);
+    stopEditing();
     onItemUpdate(index, field, value);
   };
+
+  const saveEdit = () => commitEdit(editValue);
 
   const handleKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Enter') {
@@ -143,7 +189,7 @@ export function ItemList({
       saveEdit();
     } else if (e.key === 'Escape') {
       editCommitGuardRef.current.reset();
-      setEditing(null);
+      stopEditing();
     } else if (e.key === 'Tab') {
       e.preventDefault();
       navigateField(e.shiftKey ? 'prev' : 'next');
@@ -155,7 +201,7 @@ export function ItemList({
     if (!editing) return;
     
     const { index, field } = editing;
-    const fields: ('tag' | 'name' | 'amount')[] = ['tag', 'name', 'amount'];
+    const fields = FIELD_ORDER;
     const currentFieldIndex = fields.indexOf(field);
     
     saveEdit();
@@ -164,7 +210,7 @@ export function ItemList({
       if (currentFieldIndex < fields.length - 1) {
         const nextField = fields[currentFieldIndex + 1];
         const item = items[index];
-        startEditing(index, nextField, item[nextField]);
+        startEditing(index, nextField, getFieldValue(item, nextField));
       } else if (index < items.length - 1) {
         const item = items[index + 1];
         startEditing(index + 1, 'tag', item.tag);
@@ -173,7 +219,7 @@ export function ItemList({
       if (currentFieldIndex > 0) {
         const prevField = fields[currentFieldIndex - 1];
         const item = items[index];
-        startEditing(index, prevField, item[prevField]);
+        startEditing(index, prevField, getFieldValue(item, prevField));
       } else if (index > 0) {
         const item = items[index - 1];
         startEditing(index - 1, 'amount', item.amount);
@@ -189,7 +235,7 @@ export function ItemList({
 
   useEffect(() => {
     if (!disabled) return;
-    setEditing(null);
+    stopEditing();
     setIsAdding(false);
     setPendingDeleteIndex(null);
     setFocusedRowIndex(null);
@@ -317,10 +363,105 @@ export function ItemList({
     if (newItem.name.trim()) {
       const amount = parseFloat(newItem.amount.replace(/[^0-9.-]/g, '')) || 0;
       const tag = capitalizeFirst(newItem.tag.trim()) || 'Item';
-      onAddItem(tag, newItem.name.trim(), amount);
-      setNewItem({ tag: 'Item', name: '', amount: '0' });
+      onAddItem(tag, newItem.name.trim(), amount, normalizeAccount(newItem.account));
+      setNewItem(EMPTY_NEW_ITEM);
       setIsAdding(false);
     }
+  };
+
+  const handleAddKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Enter') handleAddItem();
+    if (e.key === 'Escape') setIsAdding(false);
+  };
+
+  const accountOptions = collectAccountOptions(items);
+  const activeSort = detectItemSort(items);
+
+  const renderSortButton = (column: SortColumn) => {
+    const direction = activeSort === column.ascending
+      ? 'ascending'
+      : activeSort === column.descending
+        ? 'descending'
+        : undefined;
+    const nextSort = direction === undefined
+      ? column.initial
+      : direction === 'ascending' ? column.descending : column.ascending;
+
+    return (
+      <button
+        type="button"
+        className={`budget-item-sort-btn ${column.className} ${direction ? 'active' : ''}`}
+        aria-sort={direction}
+        disabled={disabled}
+        title={`Sort by ${column.label.toLowerCase()}`}
+        onClick={() => {
+          // Row indexes change with the order, so drop row-bound state.
+          setFocusedRowIndex(null);
+          setPendingDeleteIndex(null);
+          onSortItems(nextSort);
+        }}
+      >
+        <span>{column.label}</span>
+        {direction && (
+          <span className="budget-item-sort-arrow" aria-hidden="true">
+            {direction === 'ascending' ? '↑' : '↓'}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  const renderAccountCell = (item: BudgetItem, index: number) => {
+    const isEditing = editing?.index === index && editing?.field === 'account';
+    const hasAccount = Boolean(item.account);
+    const cellClass = `budget-item-account-cell ${!hasAccount && !isEditing ? 'is-empty' : ''}`;
+
+    if (disabled) {
+      return (
+        <div className={cellClass}>
+          {hasAccount && <span className="budget-item-account">{item.account}</span>}
+        </div>
+      );
+    }
+
+    if (isEditing) {
+      return (
+        <div className={cellClass}>
+          <AccountSuggestInput
+            inputRef={inputRef}
+            value={editValue}
+            options={accountOptions}
+            className="budget-item-account-input budget-inline-edit-input"
+            onInput={setEditValue}
+            onPick={commitEdit}
+            onBlur={saveEdit}
+            onKeyDown={handleKeyDown}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div className={cellClass}>
+        {hasAccount ? (
+          <span
+            className="budget-item-account clickable"
+            title={item.account}
+            onClick={(e) => { e.stopPropagation(); startEditing(index, 'account', item.account ?? ''); }}
+          >
+            {item.account}
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="budget-item-account-empty"
+            onClick={(e) => { e.stopPropagation(); startEditing(index, 'account', ''); }}
+          >
+            + Account
+          </button>
+        )}
+      </div>
+    );
   };
 
   const schedulePendingDeleteReset = () => {
@@ -416,6 +557,7 @@ export function ItemList({
       return (
         <span 
           className="budget-item-name clickable"
+          title={item.name}
           onClick={(e) => { e.stopPropagation(); startEditing(index, 'name', item.name); }}
         >
           {item.name}
@@ -460,6 +602,21 @@ export function ItemList({
           {disabledMessage}
         </div>
       )}
+      {items.length > 0 && (
+        <div className="budget-item-header">
+          <div className="budget-item-header-left">
+            <span className="budget-item-drag-handle budget-item-header-spacer" aria-hidden="true">⋮⋮</span>
+            {renderSortButton(SORT_COLUMNS.name)}
+          </div>
+          <div className="budget-item-header-account">
+            {renderSortButton(SORT_COLUMNS.account)}
+          </div>
+          <div className="budget-item-header-right">
+            {renderSortButton(SORT_COLUMNS.amount)}
+            <span className="budget-item-delete budget-item-header-spacer" aria-hidden="true">×</span>
+          </div>
+        </div>
+      )}
       {items.map((item, index) => (
         <div
           ref={setItemRef(index)}
@@ -481,6 +638,7 @@ export function ItemList({
             {renderEditableField(item, index, 'name')}
             {renderEditableField(item, index, 'tag')}
           </div>
+          {renderAccountCell(item, index)}
           <div className="budget-item-right">
             {renderEditableField(item, index, 'amount')}
             <button
@@ -506,10 +664,7 @@ export function ItemList({
               value={newItem.tag}
               size={Math.min(Math.max(newItem.tag.length, 4), 10)}
               onInput={(e) => setNewItem({ ...newItem, tag: (e.target as HTMLInputElement).value })}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAddItem();
-                if (e.key === 'Escape') setIsAdding(false);
-              }}
+              onKeyDown={handleAddKeyDown}
               autoFocus
             />
             <input
@@ -518,10 +673,18 @@ export function ItemList({
               placeholder="Item name"
               value={newItem.name}
               onInput={(e) => setNewItem({ ...newItem, name: (e.target as HTMLInputElement).value })}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAddItem();
-                if (e.key === 'Escape') setIsAdding(false);
-              }}
+              onKeyDown={handleAddKeyDown}
+            />
+          </div>
+          <div className="budget-item-account-cell">
+            <AccountSuggestInput
+              value={newItem.account}
+              options={accountOptions}
+              className="budget-item-account-input budget-inline-edit-input"
+              placeholder="Account"
+              onInput={(account) => setNewItem({ ...newItem, account })}
+              onPick={(account) => setNewItem({ ...newItem, account })}
+              onKeyDown={handleAddKeyDown}
             />
           </div>
           <div className="budget-item-right">
@@ -536,10 +699,7 @@ export function ItemList({
               autoComplete="off"
               spellCheck={false}
               onInput={(e) => setNewItem({ ...newItem, amount: (e.target as HTMLInputElement).value })}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAddItem();
-                if (e.key === 'Escape') setIsAdding(false);
-              }}
+              onKeyDown={handleAddKeyDown}
             />
             <button className="budget-item-save" onClick={handleAddItem}>✓</button>
             <button className="budget-item-cancel" onClick={() => setIsAdding(false)}>×</button>

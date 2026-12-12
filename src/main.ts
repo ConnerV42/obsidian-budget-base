@@ -5,7 +5,7 @@ import { BudgetView } from './components/BudgetView';
 import { parseBudgetMarkdown, BudgetData, serializeBudgetMarkdown } from './parser';
 import { cloneCompensationForNextMonth } from './compensation';
 import { BudgetFlowSettings, DEFAULT_SETTINGS, BudgetFlowSettingTab } from './settings';
-import { ItemSortOption, sortBudgetItems } from './sorting';
+import { ItemSortOption, sortBudgetData } from './sorting';
 import { StateUpdate } from './writeQueue';
 import {
   BudgetConflictState,
@@ -475,20 +475,7 @@ export default class BudgetFlowPlugin extends Plugin {
         return prev;
       }
 
-      const previousItems = flattenBudgetItems(prev);
-      const sortedItems = sortBudgetItems(previousItems, sortBy);
-      const alreadySorted = sortedItems.every((item, index) => item === previousItems[index]);
-      if (alreadySorted) {
-        return prev;
-      }
-
-      return {
-        ...prev,
-        categories: [{
-          name: 'Items',
-          items: sortedItems.map((item) => ({ ...item }))
-        }]
-      };
+      return sortBudgetData(prev, sortBy);
     });
   }
 
@@ -565,10 +552,6 @@ export default class BudgetFlowPlugin extends Plugin {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function flattenBudgetItems(data: BudgetData) {
-  return data.categories.flatMap((category) => category.items);
 }
 
 function isBudgetWriteConflict(value: unknown): value is BudgetWriteConflict {

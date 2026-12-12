@@ -143,7 +143,7 @@ describe('budget file service', () => {
     expect(createdContent).toContain('taxPercentBps: 0');
     expect(createdContent).toContain('retirementPercentBps: 0');
     expect(createdContent).toContain('## Savings');
-    expect(createdContent).toContain('- [vault] Item: 0');
+    expect(createdContent).toContain('## Savings\n\n| Item | Tag | Account | Amount |\n| --- | --- | --- | --- |\n| Item | vault |  | 0 |\n');
 
     expect(openLinkTextSpy).not.toHaveBeenCalled();
   });

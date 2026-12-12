@@ -164,6 +164,9 @@
 .budget-flow-main {
   flex: 1;
   min-width: 0;
+  /* The item list is a size container, so it has no intrinsic width. Stretch
+     the pane or it collapses to zero in the stacked (mobile) layout. */
+  align-self: stretch;
 }
 
 .budget-flow-sidebar {
@@ -293,7 +296,8 @@ body.budget-resizing-splitter * {
 
   .budget-item-name-input,
   .budget-item-input,
-  .budget-item-tag-input {
+  .budget-item-tag-input,
+  .budget-item-account-input {
     font-size: 16px;
     padding: 0;
     -webkit-appearance: none;
@@ -1009,10 +1013,89 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 }
 
 /* Item Styles */
+/* The list is a size container: a narrow pane stacks the account under the name. */
+.budget-item-list {
+  container-type: inline-size;
+  container-name: budget-items;
+}
+
+/* Columns: Item | Account | Amount. The Item track is a share of the row width,
+   so the Account column starts at the same place in every row and in the header. */
+.budget-item-header,
 .budget-item {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 56%) minmax(0, 1fr) auto;
+  column-gap: 12px;
   align-items: center;
+}
+
+.budget-item-header {
+  padding: 0 0 4px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.budget-item-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.budget-item-header-account {
+  min-width: 0;
+}
+
+.budget-item-header-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* Hidden copies of the drag handle and delete button keep the labels in line with the rows. */
+.budget-item-header .budget-item-header-spacer {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.budget-item-header .budget-item-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: auto;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.budget-item-header .budget-item-sort-btn.budget-item-sort-amount {
+  flex-direction: row-reverse;
+  padding: 2px 6px;
+}
+
+.budget-item-header .budget-item-sort-btn:hover:not(:disabled) {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.budget-item-header .budget-item-sort-btn.active {
+  color: var(--text-accent);
+}
+
+.budget-item-header .budget-item-sort-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.budget-item {
   padding: 8px 0;
   border-bottom: 1px solid var(--background-modifier-border);
   border-radius: 4px;
@@ -1033,6 +1116,7 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 }
 
 .budget-item-tag {
+  flex-shrink: 0;
   font-size: 0.625rem;
   font-weight: 600;
   text-transform: uppercase;
@@ -1040,9 +1124,14 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   padding: 2px 6px;
   border-radius: 4px;
   color: white;
+  white-space: nowrap;
 }
 
 .budget-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-normal);
 }
 
@@ -1085,6 +1174,117 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 
 .budget-item-amount.clickable:hover {
   background: var(--background-modifier-hover);
+}
+
+/* Account: the account the money is drawn from (optional) */
+.budget-item-account-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.budget-item-account {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
+.budget-item-account.clickable {
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: background 0.15s;
+}
+
+.budget-item-account.clickable:hover {
+  background: var(--background-modifier-hover);
+}
+
+/* Shown only on row hover or focus, so rows without an account stay quiet. */
+.budget-item .budget-item-account-empty {
+  opacity: 0;
+  pointer-events: none;
+  height: auto;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--background-modifier-hover);
+  box-shadow: none;
+  font-size: 0.8125rem;
+  line-height: inherit;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: opacity 0.15s, color 0.15s;
+}
+
+.budget-item.row-focused .budget-item-account-empty,
+.budget-item .budget-item-account-empty:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .budget-item:hover .budget-item-account-empty {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.budget-item .budget-item-account-empty:hover {
+  color: var(--text-normal);
+}
+
+.budget-account-suggest {
+  position: relative;
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.budget-item-account-input {
+  font-size: 0.875rem;
+  color: var(--text-normal);
+}
+
+/* Not clipped by the row: the list hangs below the input, over the next rows. */
+.budget-account-suggest-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  max-width: min(18rem, 80vw);
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-secondary);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.budget-account-suggest-option {
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.budget-account-suggest-option.active,
+.budget-account-suggest-option:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
 }
 
 .budget-item-input {
@@ -1175,6 +1375,12 @@ input[type="date"].budget-inline-edit-input:focus {
   width: auto;
   min-width: 4ch;
   max-width: 14ch;
+}
+
+input[type="text"].budget-item-account-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
 }
 
 .budget-inline-edit-flex {
@@ -1474,6 +1680,60 @@ input[type="date"].budget-inline-edit-input:focus {
   background: var(--background-modifier-hover);
 }
 
+/* Narrow list pane on desktop: no room for columns, so the account moves under the name.
+   The phone layout below uses the same structure with its own metrics. */
+@container budget-items (max-width: 520px) {
+  .budget-item-header {
+    display: none;
+  }
+
+  .budget-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "left right"
+      "account account";
+    align-content: center;
+  }
+
+  .budget-item-left {
+    grid-area: left;
+  }
+
+  .budget-item-right {
+    grid-area: right;
+  }
+
+  .budget-item-drag-handle {
+    box-sizing: border-box;
+    width: 1.25rem;
+    padding-left: 0;
+    padding-right: 0;
+    text-align: center;
+  }
+
+  .budget-item-account-cell {
+    grid-area: account;
+    padding-left: calc(1.25rem + 10px);
+  }
+
+  .budget-item-account-cell.is-empty {
+    display: none;
+  }
+
+  .budget-item.row-focused .budget-item-account-cell.is-empty {
+    display: flex;
+  }
+
+  .budget-item-account {
+    font-size: 0.8rem;
+    line-height: 1.25;
+  }
+
+  .budget-item-account.clickable {
+    padding: 0 4px 1px;
+  }
+}
+
 /* Final mobile override pass (placed last to win cascade against base rules) */
 @media (max-width: 768px), (pointer: coarse) {
   .budgetbase-dashboard-root {
@@ -1500,6 +1760,8 @@ input[type="date"].budget-inline-edit-input:focus {
     --budget-amount-text-max: 0.9rem;
     --budget-tag-text-min: 0.52rem;
     --budget-tag-text-max: 0.6rem;
+    --budget-account-text-min: 0.6rem;
+    --budget-account-text-max: 0.8rem;
     --budget-tag-pad-y-min: 1px;
     --budget-tag-pad-y-max: 2px;
     --budget-tag-pad-x-min: 3px;
@@ -1629,11 +1891,22 @@ input[type="date"].budget-inline-edit-input:focus {
     overflow-x: clip;
   }
 
+  /* A touch screen with room (tablet, landscape) keeps the columns. The header and
+     the rows share the gutter and gap so the labels stay in line. */
+  .budget-flow.mobile-layout .budget-item-header {
+    column-gap: calc(12px * var(--budget-mobile-scale));
+    padding: 0 var(--budget-row-edge-gutter) 4px;
+  }
+
+  .budget-flow.mobile-layout .budget-item-header .budget-item-sort-btn {
+    padding: 6px 4px;
+    font-size: clamp(0.56rem, calc(0.6875rem * var(--budget-mobile-scale)), 0.75rem);
+  }
+
   .budget-flow.mobile-layout .budget-item {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: var(--budget-row-column-gap);
+    column-gap: calc(12px * var(--budget-mobile-scale));
     align-items: center;
+    align-content: center;
     min-height: max(calc(32px * var(--budget-mobile-scale)), var(--budget-row-min-hit-height));
     padding: clamp(
       var(--budget-row-vpad-min),
@@ -1652,9 +1925,74 @@ input[type="date"].budget-inline-edit-input:focus {
     gap: var(--budget-row-control-gap);
   }
 
+  .budget-flow.mobile-layout .budget-item-account,
+  .budget-flow.mobile-layout .budget-item-account-empty {
+    font-size: clamp(
+      var(--budget-amount-text-min),
+      calc(0.88rem * var(--budget-mobile-scale)),
+      var(--budget-amount-text-max)
+    );
+  }
+
+  /* Narrow list (phone in portrait): no room for columns. The account sits on a
+     second line under the name; rows without one stay single-line. */
+  @container budget-items (max-width: 520px) {
+    .budget-flow.mobile-layout .budget-item {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas:
+        "left right"
+        "account account";
+      column-gap: var(--budget-row-column-gap);
+    }
+
+    .budget-flow.mobile-layout .budget-item-left {
+      grid-area: left;
+    }
+
+    .budget-flow.mobile-layout .budget-item-right {
+      grid-area: right;
+    }
+
+    .budget-flow.mobile-layout .budget-item-account-cell {
+      grid-area: account;
+      padding-left: calc(var(--budget-row-control-visual-size) + 10px);
+    }
+
+    .budget-flow.mobile-layout .budget-item-account-cell.is-empty {
+      display: none;
+    }
+
+    .budget-flow.mobile-layout .budget-item.row-focused .budget-item-account-cell.is-empty {
+      display: flex;
+    }
+
+    .budget-flow.mobile-layout .budget-item-account,
+    .budget-flow.mobile-layout .budget-item-account-empty {
+      font-size: clamp(
+        var(--budget-account-text-min),
+        calc(0.74rem * var(--budget-mobile-scale)),
+        var(--budget-account-text-max)
+      );
+      line-height: 1.2;
+    }
+
+    .budget-flow.mobile-layout .budget-item-account.clickable {
+      padding: 0 4px 1px;
+    }
+
+    .budget-flow.mobile-layout .budget-item .budget-item-name {
+      flex: 1 1 auto;
+    }
+  }
+
+  .budget-flow.mobile-layout .budget-account-suggest-option {
+    padding: 8px 10px;
+    font-size: 0.9rem;
+  }
+
   .budget-flow.mobile-layout .budget-item-name {
     display: block;
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
     font-size: clamp(
       var(--budget-row-text-min),
@@ -1749,7 +2087,8 @@ input[type="date"].budget-inline-edit-input:focus {
 
   .budget-flow.mobile-layout .budget-item-name-input,
   .budget-flow.mobile-layout .budget-item-input,
-  .budget-flow.mobile-layout .budget-item-tag-input {
+  .budget-flow.mobile-layout .budget-item-tag-input,
+  .budget-flow.mobile-layout .budget-item-account-input {
     font-size: max(calc(0.95rem * var(--budget-mobile-scale)), 1rem);
   }
 

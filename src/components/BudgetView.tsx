@@ -1,6 +1,14 @@
 import { h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { BudgetData, BudgetItem, CompensationData, calculateTotals } from '../parser';
+import {
+  BudgetData,
+  BudgetItem,
+  BudgetItemField,
+  CompensationData,
+  calculateTotals,
+  normalizeAccount
+} from '../parser';
+import { ItemSortOption, sortBudgetData } from '../sorting';
 import { BudgetHeader } from './BudgetHeader';
 import { ItemList } from './ItemList';
 import { AllocationPieChart } from './AllocationPieChart';
@@ -107,6 +115,48 @@ export const alignPaycheckDateToMonth = (paycheckDate: string | undefined, month
     month: monthToken.month,
     day
   });
+};
+
+/**
+ * Return a copy of the item with one field changed.
+ * An empty account removes the `account` key, so it is never stored as ''.
+ */
+export const applyItemFieldUpdate = (
+  item: BudgetItem,
+  field: BudgetItemField,
+  value: string | number
+): BudgetItem => {
+  const next = { ...item };
+
+  if (field === 'amount') {
+    next.amount = typeof value === 'number' ? value : parseFloat(String(value)) || 0;
+  } else if (field === 'name') {
+    next.name = String(value);
+  } else if (field === 'tag') {
+    next.tag = String(value);
+  } else if (field === 'account') {
+    const account = normalizeAccount(String(value));
+    if (account) {
+      next.account = account;
+    } else {
+      delete next.account;
+    }
+  }
+
+  return next;
+};
+
+/** Build a new item; the `account` key is left out when no account is given. */
+export const createBudgetItem = (
+  tag: string,
+  name: string,
+  amount: number,
+  account?: string
+): BudgetItem => {
+  const normalizedAccount = normalizeAccount(account);
+  return normalizedAccount
+    ? { tag, name, amount, account: normalizedAccount }
+    : { tag, name, amount };
 };
 
 export const monthFromIsoDate = (paycheckDate: string): string | null => {
@@ -480,23 +530,15 @@ export function BudgetView({
   }, [isMobileLayout]);
 
   // When updating, we store everything in a single "Items" category
-  const handleItemUpdate = (index: number, field: 'tag' | 'name' | 'amount', value: string | number) => {
+  const handleItemUpdate = (index: number, field: BudgetItemField, value: string | number) => {
     if (allocationsLocked) return;
     onUpdate((prev) => {
       const prevItems = flattenItems(prev);
       const newItems = [...prevItems];
-      const item = { ...newItems[index] };
-      if (!item) return prev;
+      const currentItem = newItems[index];
+      if (!currentItem) return prev;
 
-      if (field === 'amount') {
-        item.amount = typeof value === 'number' ? value : parseFloat(String(value)) || 0;
-      } else if (field === 'name') {
-        item.name = String(value);
-      } else if (field === 'tag') {
-        item.tag = String(value);
-      }
-
-      newItems[index] = item;
+      newItems[index] = applyItemFieldUpdate(currentItem, field, value);
       return {
         ...prev,
         categories: [{ name: 'Items', items: newItems }]
@@ -504,11 +546,11 @@ export function BudgetView({
     });
   };
 
-  const handleAddItem = (tag: string, name: string, amount: number) => {
+  const handleAddItem = (tag: string, name: string, amount: number, account?: string) => {
     if (allocationsLocked) return;
     onUpdate((prev) => {
       const prevItems = flattenItems(prev);
-      const newItems = [...prevItems, { tag, name, amount }];
+      const newItems = [...prevItems, createBudgetItem(tag, name, amount, account)];
       return {
         ...prev,
         categories: [{ name: 'Items', items: newItems }]
@@ -541,6 +583,12 @@ export function BudgetView({
         categories: [{ name: 'Items', items: newItems }]
       };
     });
+  };
+
+  // A sort is a one-time reorder of the note, the same as the pane-menu sort.
+  const handleSortItems = (sortBy: ItemSortOption) => {
+    if (allocationsLocked) return;
+    onUpdate((prev) => sortBudgetData(prev, sortBy));
   };
 
   const handlePaycheckDateUpdate = (nextPaycheckDate: string | undefined) => {
@@ -894,6 +942,7 @@ export function BudgetView({
               onAddItem={handleAddItem}
               onDeleteItem={handleDeleteItem}
               onReorderItem={handleReorderItem}
+              onSortItems={handleSortItems}
             />
           </div>
         )}

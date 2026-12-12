@@ -110,12 +110,13 @@ describe('addBudgetDashboardPaneMenuItems', () => {
       }
     );
 
-    expect(menu.items).toHaveLength(5);
+    expect(menu.items).toHaveLength(6);
     expect(menu.items[0].title).toBe('Sort items: $ High to Low');
     expect(menu.items[1].title).toBe('Sort items: $ Low to High');
     expect(menu.items[2].title).toBe('Sort items: Tag (A to Z)');
     expect(menu.items[3].title).toBe('Sort items: Name (A to Z)');
-    expect(menu.items[4].title).toBe('Open budget source note');
+    expect(menu.items[4].title).toBe('Sort items: Account (A to Z)');
+    expect(menu.items[5].title).toBe('Open budget source note');
 
     menu.items[3].clickHandler?.({} as unknown as MouseEvent);
     expect(onSortItems).toHaveBeenCalledWith(file, 'name');
@@ -140,21 +141,25 @@ describe('addBudgetDashboardPaneMenuItems', () => {
       }
     );
 
-    expect(menu.items).toHaveLength(6);
+    expect(menu.items).toHaveLength(7);
     expect(menu.items[0].title).toBe('Sort items: $ High to Low');
     expect(menu.items[1].title).toBe('Sort items: $ Low to High');
     expect(menu.items[2].title).toBe('Sort items: Tag (A to Z)');
     expect(menu.items[3].title).toBe('Sort items: Name (A to Z)');
-    expect(menu.items[4].title).toBe('Open budget source note');
-    expect(menu.items[4].icon).toBe('file-text');
-    expect(menu.items[5].title).toBe('Create next month budget');
-    expect(menu.items[5].icon).toBe('copy');
-
-    menu.items[4].clickHandler?.({} as unknown as MouseEvent);
-    expect(onOpenSourceNote).toHaveBeenCalledWith(file);
+    expect(menu.items[4].title).toBe('Sort items: Account (A to Z)');
+    expect(menu.items[5].title).toBe('Open budget source note');
+    expect(menu.items[5].icon).toBe('file-text');
+    expect(menu.items[6].title).toBe('Create next month budget');
+    expect(menu.items[6].icon).toBe('copy');
 
     menu.items[5].clickHandler?.({} as unknown as MouseEvent);
+    expect(onOpenSourceNote).toHaveBeenCalledWith(file);
+
+    menu.items[6].clickHandler?.({} as unknown as MouseEvent);
     expect(onCreateNextMonth).toHaveBeenCalledWith(file);
+
+    menu.items[4].clickHandler?.({} as unknown as MouseEvent);
+    expect(onSortItems).toHaveBeenCalledWith(file, 'account');
 
     menu.items[0].clickHandler?.({} as unknown as MouseEvent);
     expect(onSortItems).toHaveBeenCalledWith(file, 'amount-desc');
