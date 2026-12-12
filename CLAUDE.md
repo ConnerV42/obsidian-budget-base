@@ -81,6 +81,7 @@ compensation:
 - A conflict pauses writes, keeps local edits, and persists in plugin data (`conflictsByFilePath`) across reloads. Banner actions: Use Remote, Retry Local (writes only if disk still equals the conflict checkpoint), Open Diff.
 - Change detection is a string compare, so serialization must be byte-deterministic.
 - Mobile layout = `matchMedia('(max-width: 768px), (pointer: coarse)')`. An edge icon toggles List/Chart. Pinch sets `mobileUiScale`; dragging the icon sets `mobileEdgeIconY`. Both live in plugin settings, not in the note.
+- The item list keeps the `Item | Account | Amount` columns and header at every width; there is no stacked layout. `.budget-item-list` is a size container (`budget-items`). At 520px or less the columns tighten. At 440px or less the tag is a color dot after the name, and the drag handle and delete button take room only in the selected row (`row-focused`) or the dragged row.
 - The phone gets the plugin through Obsidian Sync of the vault plugin folder. The CLI cannot reach the phone.
 
 ## Compensation model (v3, current)

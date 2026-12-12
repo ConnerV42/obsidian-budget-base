@@ -414,7 +414,7 @@ export function ItemList({
   const renderAccountCell = (item: BudgetItem, index: number) => {
     const isEditing = editing?.index === index && editing?.field === 'account';
     const hasAccount = Boolean(item.account);
-    const cellClass = `budget-item-account-cell ${!hasAccount && !isEditing ? 'is-empty' : ''}`;
+    const cellClass = `budget-item-account-cell ${!hasAccount && !isEditing ? 'is-empty' : ''} ${isEditing ? 'is-editing' : ''}`;
 
     if (disabled) {
       return (
@@ -502,7 +502,7 @@ export function ItemList({
       if (field === 'tag') {
         const bgColor = getColor(item.tag);
         return (
-          <span className="budget-item-tag" style={{ backgroundColor: bgColor, color: getContrastTextColor(bgColor) }}>
+          <span className="budget-item-tag" title={item.tag} style={{ backgroundColor: bgColor, color: getContrastTextColor(bgColor) }}>
             {item.tag}
           </span>
         );
@@ -531,6 +531,7 @@ export function ItemList({
       return (
         <span 
           className="budget-item-tag clickable"
+          title={item.tag}
           style={{ backgroundColor: bgColor, color: getContrastTextColor(bgColor) }}
           onClick={(e) => { e.stopPropagation(); startEditing(index, 'tag', item.tag); }}
         >

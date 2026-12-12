@@ -1013,7 +1013,7 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 }
 
 /* Item Styles */
-/* The list is a size container: a narrow pane stacks the account under the name. */
+/* The list is a size container: a narrow list keeps the columns but tightens them. */
 .budget-item-list {
   container-type: inline-size;
   container-name: budget-items;
@@ -1683,54 +1683,105 @@ input[type="text"].budget-item-account-input {
 /* Narrow list pane on desktop: no room for columns, so the account moves under the name.
    The phone layout below uses the same structure with its own metrics. */
 @container budget-items (max-width: 520px) {
-  .budget-item-header {
-    display: none;
-  }
-
+  /* Same three columns, tighter: the Item track is still a fixed share of the
+     row, so the Account column starts at the same place in every row. */
+  .budget-item-header,
   .budget-item {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "left right"
-      "account account";
-    align-content: center;
+    grid-template-columns: minmax(0, 54%) minmax(0, 1fr) auto;
+    column-gap: 6px;
   }
 
-  .budget-item-left {
-    grid-area: left;
+  .budget-item-left,
+  .budget-item-header-left {
+    gap: 6px;
   }
 
-  .budget-item-right {
-    grid-area: right;
+  .budget-item-header .budget-item-sort-btn {
+    padding: 4px 2px;
+    font-size: 0.5625rem;
+    letter-spacing: 0.04em;
   }
 
-  .budget-item-drag-handle {
-    box-sizing: border-box;
-    width: 1.25rem;
-    padding-left: 0;
-    padding-right: 0;
-    text-align: center;
-  }
-
-  .budget-item-account-cell {
-    grid-area: account;
-    padding-left: calc(1.25rem + 10px);
-  }
-
-  .budget-item-account-cell.is-empty {
-    display: none;
-  }
-
-  .budget-item.row-focused .budget-item-account-cell.is-empty {
-    display: flex;
+  .budget-item-header .budget-item-sort-btn.budget-item-sort-amount {
+    padding: 4px 2px;
   }
 
   .budget-item-account {
-    font-size: 0.8rem;
-    line-height: 1.25;
+    font-size: 0.72rem;
   }
 
   .budget-item-account.clickable {
-    padding: 0 4px 1px;
+    padding: 2px;
+  }
+
+  .budget-item .budget-item-account-empty {
+    padding: 2px 4px;
+    font-size: 0.6875rem;
+    white-space: nowrap;
+  }
+
+  /* The column is too narrow to type in: while editing, the input grows to the
+     left over the item name, and the suggestions hang from its right edge. */
+  .budget-item-account-cell.is-editing {
+    position: relative;
+    align-self: stretch;
+  }
+
+  .budget-item-account-cell.is-editing .budget-account-suggest {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    z-index: 20;
+    width: min(13rem, 62cqw);
+    transform: translateY(-50%);
+    background: var(--background-primary);
+  }
+
+  .budget-item-account-cell.is-editing .budget-account-suggest-list {
+    left: auto;
+    right: 0;
+  }
+}
+
+/* Phone in portrait: the Item column is too small for name plus tag chip.
+   The tag is a color dot after the name, so the name gets the room. The
+   selected row shows the chip again (cut to a fixed width). */
+@container budget-items (max-width: 440px) {
+  .budget-item .budget-item-tag {
+    max-width: 11ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .budget-item:not(.row-focused) .budget-item-tag {
+    position: relative;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    width: 0.625rem;
+    height: 0.625rem;
+    max-width: none;
+    padding: 0;
+    border-radius: 50%;
+    overflow: visible;
+    font-size: 0;
+    letter-spacing: 0;
+    /* Ring: keeps a dark tag color visible on a dark background. */
+    box-shadow: 0 0 0 1px var(--background-modifier-border-hover, rgba(128, 128, 128, 0.5));
+  }
+
+  /* Larger tap target than the dot itself. */
+  .budget-item:not(.row-focused) .budget-item-tag.clickable::after {
+    content: "";
+    position: absolute;
+    inset: -12px -8px -12px -4px;
+  }
+
+  /* The drag handle and delete button take room only in the selected row (and
+     in the row being dragged). Other rows give that room to the columns. */
+  .budget-item:not(.row-focused):not(.dragging) .budget-item-drag-handle,
+  .budget-item:not(.row-focused):not(.dragging) .budget-item-delete,
+  .budget-item-header .budget-item-header-spacer.budget-item-header-spacer {
+    display: none;
   }
 }
 
@@ -1934,54 +1985,41 @@ input[type="text"].budget-item-account-input {
     );
   }
 
-  /* Narrow list (phone in portrait): no room for columns. The account sits on a
-     second line under the name; rows without one stay single-line. */
+  /* Narrow list (phone in portrait): the same columns with smaller account text. */
   @container budget-items (max-width: 520px) {
+    .budget-flow.mobile-layout .budget-item-header,
     .budget-flow.mobile-layout .budget-item {
-      grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-areas:
-        "left right"
-        "account account";
       column-gap: var(--budget-row-column-gap);
-    }
-
-    .budget-flow.mobile-layout .budget-item-left {
-      grid-area: left;
-    }
-
-    .budget-flow.mobile-layout .budget-item-right {
-      grid-area: right;
-    }
-
-    .budget-flow.mobile-layout .budget-item-account-cell {
-      grid-area: account;
-      padding-left: calc(var(--budget-row-control-visual-size) + 10px);
-    }
-
-    .budget-flow.mobile-layout .budget-item-account-cell.is-empty {
-      display: none;
-    }
-
-    .budget-flow.mobile-layout .budget-item.row-focused .budget-item-account-cell.is-empty {
-      display: flex;
     }
 
     .budget-flow.mobile-layout .budget-item-account,
     .budget-flow.mobile-layout .budget-item-account-empty {
       font-size: clamp(
         var(--budget-account-text-min),
-        calc(0.74rem * var(--budget-mobile-scale)),
+        calc(0.7rem * var(--budget-mobile-scale)),
         var(--budget-account-text-max)
       );
-      line-height: 1.2;
+    }
+  }
+
+  @container budget-items (max-width: 440px) {
+    .budget-flow.mobile-layout .budget-item .budget-item-tag {
+      max-width: 11ch;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
-    .budget-flow.mobile-layout .budget-item-account.clickable {
-      padding: 0 4px 1px;
+    .budget-flow.mobile-layout .budget-item-header .budget-item-header-spacer {
+      display: none;
     }
 
-    .budget-flow.mobile-layout .budget-item .budget-item-name {
-      flex: 1 1 auto;
+    .budget-flow.mobile-layout .budget-item:not(.row-focused) .budget-item-tag {
+      width: calc(0.625rem * var(--budget-mobile-scale));
+      height: calc(0.625rem * var(--budget-mobile-scale));
+      max-width: none;
+      padding: 0;
+      overflow: visible;
+      font-size: 0;
     }
   }
 
