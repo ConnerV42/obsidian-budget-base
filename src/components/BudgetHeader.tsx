@@ -16,7 +16,7 @@ interface BudgetHeaderProps {
   onPaycheckDateUpdate: (paycheckDate: string | undefined) => void;
 }
 
-type EditableCompensationField = 'gross' | 'taxPercentBps' | 'retirementPercentBps' | 'reimbursement';
+type EditableCompensationField = 'gross' | 'taxPercentBps' | 'retirementPercentBps' | 'benefits' | 'reimbursement';
 const YEAR_MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const YEAR_MONTH_DAY_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
@@ -200,6 +200,10 @@ export function BudgetHeader({
       setEditValue(compensation.gross.toFixed(2));
       return;
     }
+    if (field === 'benefits') {
+      setEditValue((compensation.benefits ?? 0).toFixed(2));
+      return;
+    }
     if (field === 'reimbursement') {
       setEditValue((compensation.reimbursement ?? 0).toFixed(2));
       return;
@@ -216,6 +220,16 @@ export function BudgetHeader({
       const nextGross = parseAmountInput(editValue);
       if (nextGross !== compensation.gross) {
         onCompensationChange((prev) => ({ ...prev, gross: nextGross }));
+      }
+      clearCompensationEditState();
+      return;
+    }
+
+    if (editingField === 'benefits') {
+      const nextBenefits = parseAmountInput(editValue);
+      if (nextBenefits !== (compensation.benefits ?? 0)) {
+        // Zero is stored as "absent" by normalizeCompensation downstream.
+        onCompensationChange((prev) => ({ ...prev, benefits: nextBenefits }));
       }
       clearCompensationEditState();
       return;
@@ -448,6 +462,24 @@ export function BudgetHeader({
                 <span className="budget-equation-equals" aria-hidden="true">=</span>
                 <span className="budget-equation-inline-value">{formatCurrencyRead(compensationComputation.retirementAmount)}</span>
                 <span className="budget-equation-paren" aria-hidden="true">)</span>
+              </span>
+            </span>
+
+            <span className="budget-equation-glyph budget-equation-op" aria-hidden="true">
+              <span className="budget-equation-glyph-label" />
+              <span className="budget-equation-glyph-value">-</span>
+            </span>
+
+            <span className="budget-equation-term budget-equation-term-benefits">
+              <span className="budget-equation-inline-label">Benefits</span>
+              <span className="budget-equation-inline-group">
+                {renderEditableCompValue(
+                  'benefits',
+                  formatCurrencyRead(compensationComputation.benefits),
+                  'Pre-tax benefits',
+                  'Edit pre-tax benefits',
+                  14
+                )}
               </span>
             </span>
 

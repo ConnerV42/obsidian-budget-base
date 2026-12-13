@@ -112,6 +112,7 @@ describe('compensation math (payroll tax model)', () => {
     expect(computed.taxableIncome).toBe(900);
     expect(computed.taxBreakdown).toEqual({
       federalAmount: 130,
+      ficaAmount: 0,
       flatAmount: 100,
       fixedAmount: 5
     });
@@ -120,6 +121,72 @@ describe('compensation math (payroll tax model)', () => {
     expect(computed.isTaxDerived).toBe(true);
     expect(computed.totalDeductions).toBe(335);
     expect(computed.takeHome).toBe(685);
+  });
+
+  it('takes pre-tax benefits out of the federal and FICA bases only', () => {
+    const computed = computeCompensation({
+      version: 3,
+      gross: 1000,
+      taxPercentBps: 0,
+      retirementPercentBps: 1000,
+      benefits: 50,
+      reimbursement: 20,
+      taxModel: {
+        federalRateBps: 2000,
+        federalOffset: 50,
+        ficaRateBps: 800,
+        flatRateBps: 200,
+        fixedDeductions: 5
+      }
+    });
+
+    // Retirement stays on full gross: 100. Taxable = 1000 − 100 − 50 = 850.
+    // Federal = 20% × 850 − 50 = 120. FICA = 8% × (1000 − 50) = 76.
+    // Flat = 2% × 1000 = 20. Fixed = 5. Tax = 221 (26% of 850).
+    expect(computed.retirementAmount).toBe(100);
+    expect(computed.benefits).toBe(50);
+    expect(computed.taxableIncome).toBe(850);
+    expect(computed.taxBreakdown).toEqual({
+      federalAmount: 120,
+      ficaAmount: 76,
+      flatAmount: 20,
+      fixedAmount: 5
+    });
+    expect(computed.taxAmount).toBe(221);
+    expect(computed.taxPercentBps).toBe(2600);
+    expect(computed.totalDeductions).toBe(371);
+    expect(computed.takeHome).toBe(649);
+  });
+
+  it('applies the FICA rate to full gross when there are no benefits', () => {
+    const split = computeCompensation({
+      version: 3,
+      gross: 1000,
+      taxPercentBps: 0,
+      retirementPercentBps: 1000,
+      taxModel: {
+        federalRateBps: 2000,
+        federalOffset: 50,
+        ficaRateBps: 800,
+        flatRateBps: 200,
+        fixedDeductions: 5
+      }
+    });
+    const lumped = computeCompensation({
+      version: 3,
+      gross: 1000,
+      taxPercentBps: 0,
+      retirementPercentBps: 1000,
+      taxModel: {
+        federalRateBps: 2000,
+        federalOffset: 50,
+        flatRateBps: 1000,
+        fixedDeductions: 5
+      }
+    });
+
+    expect(split.taxAmount).toBe(235);
+    expect(split.takeHome).toBe(lumped.takeHome);
   });
 
   it('floors federal tax at zero when the offset exceeds the linear amount', () => {
@@ -242,6 +309,7 @@ describe('compensation normalization', () => {
     // 912.34 bps → 9.1234% of 10000 = 912.34
     expect(computation.taxBreakdown).toEqual({
       federalAmount: 2000.56,
+      ficaAmount: 0,
       flatAmount: 912.34,
       fixedAmount: 0
     });
@@ -284,6 +352,58 @@ describe('compensation normalization', () => {
       flatRateBps: 0,
       fixedDeductions: 0
     });
+  });
+
+  it('keeps a positive FICA rate and stores a zero one as absent', () => {
+    const base = { version: 3 as const, gross: 100, taxPercentBps: 0, retirementPercentBps: 0 };
+    const model = { federalRateBps: 2000, federalOffset: 0, flatRateBps: 200, fixedDeductions: 0 };
+
+    expect(normalizeCompensation({ ...base, taxModel: { ...model, ficaRateBps: 800.004 } }).taxModel?.ficaRateBps).toBe(800);
+    expect(normalizeCompensation({ ...base, taxModel: { ...model, ficaRateBps: 0 } }).taxModel).not.toHaveProperty('ficaRateBps');
+    expect(normalizeCompensation({ ...base, taxModel: { ...model, ficaRateBps: -5 } }).taxModel).not.toHaveProperty('ficaRateBps');
+    expect(normalizeCompensation({ ...base, taxModel: model }).taxModel).not.toHaveProperty('ficaRateBps');
+  });
+});
+
+describe('compensation math (pre-tax benefits, flat mode)', () => {
+  it('subtracts benefits before the tax percent applies', () => {
+    const computed = computeCompensation({
+      version: 3,
+      gross: 1000,
+      taxPercentBps: 2500,
+      retirementPercentBps: 1000,
+      benefits: 100
+    });
+
+    // Retirement 100 on full gross; taxable 800; tax 200; take-home 600.
+    expect(computed.retirementAmount).toBe(100);
+    expect(computed.taxableIncome).toBe(800);
+    expect(computed.taxAmount).toBe(200);
+    expect(computed.totalDeductions).toBe(400);
+    expect(computed.takeHome).toBe(600);
+  });
+
+  it('never taxes a negative base when benefits exceed pay', () => {
+    const computed = computeCompensation({
+      version: 3,
+      gross: 100,
+      taxPercentBps: 2500,
+      retirementPercentBps: 0,
+      benefits: 150
+    });
+
+    expect(computed.taxableIncome).toBe(0);
+    expect(computed.taxAmount).toBe(0);
+    expect(computed.takeHome).toBe(-50);
+    expect(computed.negativeTakeHome).toBe(true);
+  });
+
+  it('drops a zero or negative benefits amount and keeps a positive one', () => {
+    const base = { version: 3 as const, gross: 1000, taxPercentBps: 2500, retirementPercentBps: 1000 };
+
+    expect(normalizeCompensation({ ...base, benefits: 0 })).not.toHaveProperty('benefits');
+    expect(normalizeCompensation({ ...base, benefits: -10 })).not.toHaveProperty('benefits');
+    expect(normalizeCompensation({ ...base, benefits: 50.005 }).benefits).toBe(50.01);
   });
 });
 
@@ -344,6 +464,24 @@ describe('cloning', () => {
     });
     expect(cloned).not.toHaveProperty('reimbursement');
     expect(cloned).not.toHaveProperty('taxModel');
+  });
+
+  it('keeps benefits and the FICA rate for next month', () => {
+    const next = cloneCompensationForNextMonth({
+      ...source,
+      benefits: 50,
+      taxModel: { ...source.taxModel!, ficaRateBps: 800, flatRateBps: 200 }
+    });
+
+    expect(next.benefits).toBe(50);
+    expect(next.taxModel).toEqual({
+      federalRateBps: 2000,
+      federalOffset: 50,
+      ficaRateBps: 800,
+      flatRateBps: 200,
+      fixedDeductions: 5
+    });
+    expect(next).not.toHaveProperty('reimbursement');
   });
 
   it('keeps the tax model but drops the reimbursement for next month', () => {

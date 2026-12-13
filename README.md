@@ -132,10 +132,11 @@ Each `## Heading` holds one table. `Account` is optional: it names the account t
 The header shows one equation and computes `income` (take-home) from it:
 
 ```
-Gross − Retirement ( % = $ ) − Tax ( % = $ ) + Reimb $ = Take-home
+Gross − Retirement ( % = $ ) − Benefits $ − Tax ( % = $ ) + Reimb $ = Take-home
 ```
 
-- **Retirement is pre-tax.** The retirement percent is applied to gross; the tax percent is applied to *taxable pay* = gross − retirement.
+- **Retirement is pre-tax.** The retirement percent is applied to gross; the tax percent is applied to *taxable pay* = gross − retirement − benefits.
+- **Benefits** is an optional pre-tax deduction in dollars (health, dental, vision premiums). It comes out before tax, so it lowers taxable pay. It does not change the retirement amount. It carries forward when you create next month's budget.
 - **Reimb** is an optional, non-taxable add-back (mileage, expense reimbursement). It is reset when you create next month's budget.
 - Percents are stored as integer basis points (`2500` = 25.00%). All math is done in whole cents.
 - Click any editable value in the equation to edit it (the tax percent becomes read-only in model mode, see below). The `computed` block is a write-only cache; it is recalculated on every save and ignored on load.
@@ -183,14 +184,17 @@ compensation:
 
 | Field | Applied to | Meaning |
 |-------|-----------|---------|
-| `federalRateBps` | taxable pay | linear withholding rate; `federal = max(0, rate × taxable − federalOffset)` |
+| `federalRateBps` | taxable pay (gross − retirement − benefits) | linear withholding rate; `federal = max(0, rate × taxable − federalOffset)` |
 | `federalOffset` | — | dollars subtracted after the rate (may be negative) |
-| `flatRateBps` | full gross | FICA-style flat programs (Social Security, Medicare, state payroll programs) |
+| `ficaRateBps` | gross − benefits | optional; flat programs that exempt pre-tax benefits (Social Security, Medicare) |
+| `flatRateBps` | full gross | flat programs that do not exempt benefits (for example state payroll programs) |
 | `fixedDeductions` | — | flat dollars per paycheck folded into the tax term |
 
-`federalRateBps` and `flatRateBps` may carry two decimal places (`912.34` = 9.1234%), unlike the whole-number `taxPercentBps` and `retirementPercentBps`.
+`federalRateBps`, `ficaRateBps` and `flatRateBps` may carry two decimal places (`912.34` = 9.1234%), unlike the whole-number `taxPercentBps` and `retirementPercentBps`.
 
 With the numbers above: federal = 900 × 20% − 50 = 130, flat = 1000 × 10% = 100, fixed = 5 → tax = 235 (effective 26.11% of taxable) → take-home = 900 − 235 + 20 = 685. `taxPercentBps` is rewritten with the derived effective rate on save; editing it by hand has no effect while `taxModel` exists. The tax model carries forward when you create next month's budget.
+
+With pre-tax benefits, split the flat rate so each part uses the right base. Example: the same note with `benefits: 50`, `ficaRateBps: 800` and `flatRateBps: 200`. Retirement stays 100 (full gross). Taxable = 1000 − 100 − 50 = 850. Federal = 850 × 20% − 50 = 120. FICA = (1000 − 50) × 8% = 76. Flat = 1000 × 2% = 20. Fixed = 5. Tax = 221 (26% of taxable). Take-home = 850 − 221 + 20 = 649. Without benefits, a split rate and a single `flatRateBps` give the same result (each part rounds to the cent on its own, so the total can differ by one cent).
 
 #### Migration from older notes
 

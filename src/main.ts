@@ -659,7 +659,7 @@ function cloneBudgetDataForMonth(source: BudgetData, month: string): BudgetData 
     ...source,
     month,
     paycheckDate: shiftPaycheckDateToMonth(source.paycheckDate, month),
-    // Gross, percents and the tax model carry forward; the one-off reimbursement does not.
+    // Gross, percents, benefits and the tax model carry forward; the one-off reimbursement does not.
     compensation: source.compensation
       ? cloneCompensationForNextMonth(source.compensation)
       : undefined,

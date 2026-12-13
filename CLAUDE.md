@@ -37,24 +37,26 @@ Keys are in serializer order. The YAML comments are for this doc only; a write d
 ---
 type: budget
 month: 2026-03              # YYYY-MM
-income: 685                 # cache: overwritten with take-home on every write
+income: 649                 # cache: overwritten with take-home on every write
 paycheckDate: 2026-03-15    # optional, YYYY-MM-DD
 compensation:
   version: 3
   gross: 1000
-  taxPercentBps: 2611       # flat-mode input; derived effective rate when taxModel exists
+  taxPercentBps: 2600       # flat-mode input; derived effective rate when taxModel exists
   retirementPercentBps: 1000
+  benefits: 50              # optional pre-tax benefit deductions; written only when > 0
   reimbursement: 20         # optional; written only when > 0
   taxModel:                 # optional; presence switches to model mode
     federalRateBps: 2000
     federalOffset: 50
-    flatRateBps: 1000
+    ficaRateBps: 800        # optional; on gross − benefits; written only when > 0
+    flatRateBps: 200        # on full gross
     fixedDeductions: 5
   computed:                 # cache: ignored on parse, rewritten on serialize
-    taxableIncome: 900
-    taxAmount: 235
+    taxableIncome: 850
+    taxAmount: 221
     retirementAmount: 100
-    takeHome: 685
+    takeHome: 649
 ---
 
 ## Items
@@ -86,28 +88,32 @@ compensation:
 
 ## Compensation model (v3, current)
 
-Integer cents for all money; percentages are basis points (bps, 0..10000). `taxPercentBps` and `retirementPercentBps` are whole bps; `taxModel` rates keep two decimals (`912.34`). Retirement is pre-tax.
+Integer cents for all money; percentages are basis points (bps, 0..10000). `taxPercentBps` and `retirementPercentBps` are whole bps; `taxModel` rates keep two decimals (`912.34`). Retirement and benefits are pre-tax.
 
 ```
-ret      = round(gross × retirementPercentBps / 10000)
-taxable  = gross − ret
+ret      = round(gross × retirementPercentBps / 10000)     # on FULL gross; benefits do not reduce it
+taxable  = max(0, gross − ret − benefits)
 flat mode (no taxModel):
   tax    = round(taxable × taxPercentBps / 10000)
 model mode (taxModel present):
   federal = max(0, round(taxable × federalRateBps / 10000) − federalOffset)
+  fica    = round(max(0, gross − benefits) × ficaRateBps / 10000)   # absent rate = 0
   flat    = round(gross × flatRateBps / 10000)             # on FULL gross
-  tax     = federal + flat + fixedDeductions
+  tax     = federal + fica + flat + fixedDeductions
   taxPercentBps = taxable > 0 ? round(tax × 10000 / taxable) : 0   # derived; clamp for display only
-takeHome = taxable − tax + reimbursement
+takeHome = gross − ret − benefits − tax + reimbursement
 ```
 
+- `benefits` (dollars, absent or > 0) is a pre-tax deduction such as health premiums. It leaves the income-tax base and the FICA base. It does not leave the retirement base or the `flatRateBps` base.
+- `ficaRateBps` holds the rates that exempt pre-tax benefits (Social Security, Medicare). `flatRateBps` holds the rates that do not. Without benefits both use full gross, so a note with one lumped `flatRateBps` stays correct until it gains benefits.
+
 - Model mode: the header tax % is a read-only span (`budget-comp-value-derived`). Change `taxModel` in frontmatter instead.
-- Header order: `Gross − Retirement (% = $) − Tax (% = $) + Reimb = Take-home | Allocated $ (n%) | Remaining/Over Budget $`.
-- Checks: flat gross 1000, tax 2500, ret 1000 → tax 225, take-home 675. The model example above → federal 130, flat 100, fixed 5, tax 235, 2611 bps, take-home 685.
+- Header order: `Gross − Retirement (% = $) − Benefits $ − Tax (% = $) + Reimb = Take-home | Allocated $ (n%) | Remaining/Over Budget $`. Benefits sits before Tax because it reduces the tax base.
+- Checks: flat gross 1000, tax 2500, ret 1000 → tax 225, take-home 675; with benefits 100 → taxable 800, tax 200, take-home 600. The model example above → federal 120, fica 76, flat 20, fixed 5, tax 221, 2600 bps, take-home 649. The same model with no benefits and one `flatRateBps: 1000` → federal 130, flat 100, tax 235, 2611 bps, take-home 685.
 - Migration on parse (version missing, 1, or 2). v2 applied tax to gross, so rescale to keep take-home: `taxBps_v3 = taxable > 0 ? clamp(round(gross × taxBps_v2 / taxable), 0, 10000) : taxBps_v2`.
 - v1 `deductions[]` convert to v2 percents first. The file becomes v3 only on the next edit. Integer bps can move take-home by cents (v2 1000/2500/1000 = 650 → v3 2778 bps = 649.98). Versions above 3 parse as 3.
-- Next-month clone keeps gross, both percents, and `taxModel`. It drops `reimbursement` and shifts `paycheckDate` into the new month.
-- Invariants: normalize before compute; `reimbursement` is absent or > 0; top-level `income` and `compensation.computed` are write-only caches (never use them as input); same `BudgetData` → identical bytes.
+- Next-month clone keeps gross, both percents, `benefits`, and `taxModel`. It drops `reimbursement` and shifts `paycheckDate` into the new month.
+- Invariants: normalize before compute; `reimbursement`, `benefits`, and `taxModel.ficaRateBps` are absent or > 0; top-level `income` and `compensation.computed` are write-only caches (never use them as input); same `BudgetData` → identical bytes.
 
 ## Build, test, deploy
 

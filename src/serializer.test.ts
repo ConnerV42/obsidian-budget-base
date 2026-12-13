@@ -277,6 +277,84 @@ describe('serializeBudgetMarkdown', () => {
     expect(serializeBudgetMarkdown(parsed!)).toBe(serialized);
   });
 
+  it('writes benefits and the FICA rate in a fixed position and round-trips to the same bytes', () => {
+    const data: BudgetData = {
+      type: 'budget',
+      month: '2026-02',
+      income: 0,
+      compensation: {
+        version: 3,
+        gross: 1000,
+        taxPercentBps: 0,
+        retirementPercentBps: 1000,
+        benefits: 50,
+        reimbursement: 20,
+        taxModel: {
+          federalRateBps: 2000,
+          federalOffset: 50,
+          ficaRateBps: 800,
+          flatRateBps: 200,
+          fixedDeductions: 5
+        }
+      },
+      categories: []
+    };
+
+    const serialized = serializeBudgetMarkdown(data);
+    expect(serialized).toContain('income: 649');
+    expect(serialized).toContain(`compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 2600
+  retirementPercentBps: 1000
+  benefits: 50
+  reimbursement: 20
+  taxModel:
+    federalRateBps: 2000
+    federalOffset: 50
+    ficaRateBps: 800
+    flatRateBps: 200
+    fixedDeductions: 5
+  computed:
+    taxableIncome: 850
+    taxAmount: 221
+    retirementAmount: 100
+    takeHome: 649
+`);
+
+    const parsed = parseBudgetMarkdown(serialized);
+    expect(parsed?.compensation?.benefits).toBe(50);
+    expect(parsed?.compensation?.taxModel?.ficaRateBps).toBe(800);
+    expect(serializeBudgetMarkdown(parsed!)).toBe(serialized);
+  });
+
+  it('omits benefits and the FICA rate when they are zero', () => {
+    const serialized = serializeBudgetMarkdown({
+      type: 'budget',
+      month: '2026-02',
+      income: 0,
+      compensation: {
+        version: 3,
+        gross: 1000,
+        taxPercentBps: 0,
+        retirementPercentBps: 1000,
+        benefits: 0,
+        taxModel: {
+          federalRateBps: 2000,
+          federalOffset: 50,
+          ficaRateBps: 0,
+          flatRateBps: 1000,
+          fixedDeductions: 5
+        }
+      },
+      categories: []
+    });
+
+    expect(serialized).not.toContain('benefits');
+    expect(serialized).not.toContain('ficaRateBps');
+    expect(serialized).toContain('takeHome: 665');
+  });
+
   it('preserves unknown taxModel keys ahead of the known keys', () => {
     const source = `---
 type: budget

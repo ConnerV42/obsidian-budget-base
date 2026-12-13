@@ -44,12 +44,19 @@ export function clampModelRateBps(value: unknown): number {
 }
 
 export function normalizeTaxModel(taxModel: PayrollTaxModel): PayrollTaxModel {
-  return {
+  const normalized: PayrollTaxModel = {
     federalRateBps: clampModelRateBps(taxModel.federalRateBps),
     federalOffset: roundToCents(toFiniteNumber(taxModel.federalOffset)) || 0,
     flatRateBps: clampModelRateBps(taxModel.flatRateBps),
     fixedDeductions: roundToCents(toNonNegativeNumber(taxModel.fixedDeductions))
   };
+
+  const ficaRateBps = clampModelRateBps(taxModel.ficaRateBps ?? 0);
+  if (ficaRateBps > 0) {
+    normalized.ficaRateBps = ficaRateBps;
+  }
+
+  return normalized;
 }
 
 export function normalizeCompensation(compensation: CompensationData): CompensationData {
@@ -59,6 +66,11 @@ export function normalizeCompensation(compensation: CompensationData): Compensat
     taxPercentBps: clampPercentBps(compensation.taxPercentBps),
     retirementPercentBps: clampPercentBps(compensation.retirementPercentBps)
   };
+
+  const benefits = roundToCents(toNonNegativeNumber(compensation.benefits ?? 0));
+  if (benefits > 0) {
+    normalized.benefits = benefits;
+  }
 
   const reimbursement = roundToCents(toNonNegativeNumber(compensation.reimbursement ?? 0));
   if (reimbursement > 0) {
@@ -74,6 +86,7 @@ export function normalizeCompensation(compensation: CompensationData): Compensat
 
 export interface CompensationTaxBreakdown {
   federalAmount: number;
+  ficaAmount: number;
   flatAmount: number;
   fixedAmount: number;
 }
@@ -82,6 +95,7 @@ export interface CompensationComputation {
   gross: number;
   retirementPercentBps: number;
   retirementAmount: number;
+  benefits: number;
   taxableIncome: number;
   taxPercentBps: number;
   taxAmount: number;
@@ -97,7 +111,12 @@ export function computeCompensation(compensation: CompensationData): Compensatio
   const normalized = normalizeCompensation(compensation);
   const grossCents = toCents(normalized.gross);
   const retirementCents = Math.round((grossCents * normalized.retirementPercentBps) / 10000);
-  const taxableCents = grossCents - retirementCents;
+  // Benefits are pre-tax: they leave the income-tax base and the FICA base, but
+  // not the retirement base or the flat-rate base (both use full gross).
+  const benefitsCents = toCents(normalized.benefits ?? 0);
+  const preTaxNetCents = grossCents - retirementCents - benefitsCents;
+  const taxableCents = Math.max(0, preTaxNetCents);
+  const ficaWageCents = Math.max(0, grossCents - benefitsCents);
 
   let taxCents: number;
   let effectiveTaxBps: number;
@@ -109,14 +128,16 @@ export function computeCompensation(compensation: CompensationData): Compensatio
       0,
       Math.round((taxableCents * model.federalRateBps) / 10000) - toCents(model.federalOffset)
     );
+    const ficaCents = Math.round((ficaWageCents * (model.ficaRateBps ?? 0)) / 10000);
     const flatCents = Math.round((grossCents * model.flatRateBps) / 10000);
     const fixedCents = toCents(model.fixedDeductions);
-    taxCents = federalCents + flatCents + fixedCents;
+    taxCents = federalCents + ficaCents + flatCents + fixedCents;
     effectiveTaxBps = taxableCents > 0
       ? clampPercentBps(Math.round((taxCents * 10000) / taxableCents))
       : 0;
     taxBreakdown = {
       federalAmount: fromCents(federalCents),
+      ficaAmount: fromCents(ficaCents),
       flatAmount: fromCents(flatCents),
       fixedAmount: fromCents(fixedCents)
     };
@@ -126,13 +147,14 @@ export function computeCompensation(compensation: CompensationData): Compensatio
   }
 
   const reimbursementCents = toCents(normalized.reimbursement ?? 0);
-  const takeHomeCents = taxableCents - taxCents + reimbursementCents;
-  const totalDeductionCents = retirementCents + taxCents;
+  const takeHomeCents = preTaxNetCents - taxCents + reimbursementCents;
+  const totalDeductionCents = retirementCents + benefitsCents + taxCents;
 
   const computation: CompensationComputation = {
     gross: fromCents(grossCents),
     retirementPercentBps: normalized.retirementPercentBps,
     retirementAmount: fromCents(retirementCents),
+    benefits: fromCents(benefitsCents),
     taxableIncome: fromCents(taxableCents),
     taxPercentBps: effectiveTaxBps,
     taxAmount: fromCents(taxCents),
@@ -186,12 +208,18 @@ export function createStarterCompensationZero(): CompensationData {
 }
 
 export function cloneTaxModel(taxModel: PayrollTaxModel): PayrollTaxModel {
-  return {
+  const cloned: PayrollTaxModel = {
     federalRateBps: taxModel.federalRateBps,
     federalOffset: taxModel.federalOffset,
     flatRateBps: taxModel.flatRateBps,
     fixedDeductions: taxModel.fixedDeductions
   };
+
+  if (taxModel.ficaRateBps !== undefined) {
+    cloned.ficaRateBps = taxModel.ficaRateBps;
+  }
+
+  return cloned;
 }
 
 export function cloneCompensation(compensation: CompensationData): CompensationData {
@@ -201,6 +229,10 @@ export function cloneCompensation(compensation: CompensationData): CompensationD
     taxPercentBps: compensation.taxPercentBps,
     retirementPercentBps: compensation.retirementPercentBps
   };
+
+  if (compensation.benefits !== undefined) {
+    cloned.benefits = compensation.benefits;
+  }
 
   if (compensation.reimbursement !== undefined) {
     cloned.reimbursement = compensation.reimbursement;
@@ -214,8 +246,9 @@ export function cloneCompensation(compensation: CompensationData): CompensationD
 }
 
 /**
- * Clone compensation for a new month: gross, percents and the payroll tax model
- * are sticky; the one-off reimbursement is reset.
+ * Clone compensation for a new month: gross, percents, the recurring benefit
+ * deduction and the payroll tax model are sticky; the one-off reimbursement is
+ * reset.
  */
 export function cloneCompensationForNextMonth(compensation: CompensationData): CompensationData {
   const cloned = cloneCompensation(compensation);

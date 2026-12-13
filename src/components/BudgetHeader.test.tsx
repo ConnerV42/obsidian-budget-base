@@ -195,6 +195,49 @@ describe('BudgetHeader compensation equation', () => {
     expect(screen.getByLabelText('Retirement percent')).toBeTruthy();
   });
 
+  it('edits pre-tax benefits inline, before the tax term, and stores zero as absent', () => {
+    const snapshots: CompensationData[] = [];
+    render(<BudgetHeaderHarness onCompensationSnapshot={(next) => snapshots.push(next)} />);
+    const equation = screen.getByLabelText('Compensation equation');
+    const benefitsTerm = equation.querySelector('.budget-equation-term-benefits') as HTMLElement;
+
+    expect(benefitsTerm).toBeTruthy();
+    expect(benefitsTerm.querySelector('.budget-comp-edit-slot')).toBeTruthy();
+    expect(benefitsTerm.querySelector('.budget-comp-read-proxy')).toBeTruthy();
+    expect(benefitsTerm.querySelector('.budget-equation-inline-label')?.textContent).toBe('Benefits');
+    expect(within(equation).getByRole('button', { name: 'Edit pre-tax benefits' }).textContent).toBe('$0');
+
+    fireEvent.click(within(equation).getByRole('button', { name: 'Edit pre-tax benefits' }));
+    const benefitsInput = screen.getByLabelText('Pre-tax benefits') as HTMLInputElement;
+    expect(benefitsInput.value).toBe('0.00');
+    expect(benefitsInput.getAttribute('inputmode')).toBeNull();
+    expect(benefitsInput.getAttribute('enterkeyhint')).toBe('done');
+
+    fireEvent.input(benefitsInput, { target: { value: '500' } });
+    fireEvent.blur(benefitsInput);
+
+    // Taxable 10000 − 1000 − 500 = 8500; tax 25% = 2125; take-home 6375.
+    expect(screen.queryByLabelText('Pre-tax benefits')).toBeNull();
+    expect(within(equation).getByRole('button', { name: 'Edit pre-tax benefits' }).textContent).toBe('$500');
+    expect(equation.textContent).toContain('$2,125');
+    expect(equation.textContent).toContain('$6,375');
+    expect(snapshots[snapshots.length - 1]?.benefits).toBe(500);
+
+    fireEvent.click(within(equation).getByRole('button', { name: 'Edit pre-tax benefits' }));
+    const benefitsInputAgain = screen.getByLabelText('Pre-tax benefits') as HTMLInputElement;
+    expect(benefitsInputAgain.value).toBe('500.00');
+    fireEvent.input(benefitsInputAgain, { target: { value: '0' } });
+    fireEvent.blur(benefitsInputAgain);
+
+    expect(equation.textContent).toContain('$6,750');
+    expect(snapshots[snapshots.length - 1]).not.toHaveProperty('benefits');
+
+    const order = Array.from(equation.querySelectorAll('.budget-equation-term')).map((term) => term.className);
+    const indexOf = (name: string) => order.findIndex((className) => className.includes(`budget-equation-term-${name}`));
+    expect(indexOf('retirement')).toBeLessThan(indexOf('benefits'));
+    expect(indexOf('benefits')).toBeLessThan(indexOf('tax'));
+  });
+
   it('edits reimbursement inline and stores zero as absent', () => {
     const snapshots: CompensationData[] = [];
     render(<BudgetHeaderHarness onCompensationSnapshot={(next) => snapshots.push(next)} />);
@@ -291,15 +334,16 @@ describe('BudgetHeader compensation equation', () => {
     expect(takeHomeTerm).toBeTruthy();
     expect(allocatedTerm).toBeTruthy();
     expect(remainingTerm).toBeTruthy();
-    expect(operators.length).toBe(4);
+    expect(operators.length).toBe(5);
     expect(separators.length).toBe(2);
-    expect(Array.from(operators).map((op) => op.textContent?.trim())).toEqual(['-', '-', '+', '=']);
+    expect(Array.from(operators).map((op) => op.textContent?.trim())).toEqual(['-', '-', '-', '+', '=']);
 
     const termOrder = Array.from((line as HTMLElement).querySelectorAll('.budget-equation-term'))
       .map((term) => term.className.split(/\s+/).find((name) => name.startsWith('budget-equation-term-')));
     expect(termOrder).toEqual([
       'budget-equation-term-gross',
       'budget-equation-term-retirement',
+      'budget-equation-term-benefits',
       'budget-equation-term-tax',
       'budget-equation-term-reimbursement',
       'budget-equation-term-takehome',

@@ -49,9 +49,10 @@ export interface CompensationComputedData {
  * from this model instead of being edited directly.
  */
 export interface PayrollTaxModel {
-  federalRateBps: number;   // applied to taxable pay (gross − retirement); 0..10000
+  federalRateBps: number;   // applied to taxable pay (gross − retirement − benefits); 0..10000
   federalOffset: number;    // dollars subtracted after the rate; federal = max(0, rate×taxable − offset)
-  flatRateBps: number;      // applied to FULL gross (FICA-style programs); 0..10000
+  ficaRateBps?: number;     // applied to gross − benefits (Social Security, Medicare); undefined means 0
+  flatRateBps: number;      // applied to FULL gross (programs that do not exempt benefits); 0..10000
   fixedDeductions: number;  // dollars, flat per paycheck, folded into the tax term; ≥ 0
 }
 
@@ -60,6 +61,7 @@ export interface CompensationData {
   gross: number;
   taxPercentBps: number;         // flat-mode input; derived effective rate in model mode
   retirementPercentBps: number;  // pre-tax; retirement reduces taxable pay
+  benefits?: number;             // pre-tax benefit deductions in dollars; undefined means 0
   reimbursement?: number;        // non-taxable add-back in dollars; undefined means 0
   taxModel?: PayrollTaxModel;    // present ⇒ model mode
   computed?: CompensationComputedData;
@@ -110,6 +112,7 @@ const KNOWN_COMPENSATION_KEYS = new Set([
   'gross',
   'taxPercentBps',
   'retirementPercentBps',
+  'benefits',
   'reimbursement',
   'taxModel',
   'computed',
@@ -118,6 +121,7 @@ const KNOWN_COMPENSATION_KEYS = new Set([
 const KNOWN_TAX_MODEL_KEYS = new Set([
   'federalRateBps',
   'federalOffset',
+  'ficaRateBps',
   'flatRateBps',
   'fixedDeductions'
 ]);
@@ -419,6 +423,7 @@ function parseTaxModelData(raw: unknown): ParsedTaxModelResult {
     taxModel: {
       federalRateBps: Number(taxModelRaw.federalRateBps ?? 0),
       federalOffset: parseAmount(String(taxModelRaw.federalOffset ?? 0)),
+      ficaRateBps: Number(taxModelRaw.ficaRateBps ?? 0),
       flatRateBps: Number(taxModelRaw.flatRateBps ?? 0),
       fixedDeductions: parseAmount(String(taxModelRaw.fixedDeductions ?? 0))
     },
@@ -473,6 +478,7 @@ function parseCompensationData(raw: unknown): ParsedCompensationResult {
     gross,
     taxPercentBps,
     retirementPercentBps: percents.retirementPercentBps,
+    benefits: parseAmount(String(compensationRaw.benefits ?? 0)),
     reimbursement: parseAmount(String(compensationRaw.reimbursement ?? 0)),
     taxModel: parsedTaxModel.taxModel
   });
@@ -704,18 +710,27 @@ export function serializeBudgetMarkdown(data: BudgetData): string {
       retirementPercentBps: normalizedCompensation.retirementPercentBps
     };
 
+    if (normalizedCompensation.benefits !== undefined && normalizedCompensation.benefits > 0) {
+      compensationBlock.benefits = normalizedCompensation.benefits;
+    }
+
     if (normalizedCompensation.reimbursement !== undefined && normalizedCompensation.reimbursement > 0) {
       compensationBlock.reimbursement = normalizedCompensation.reimbursement;
     }
 
     if (normalizedCompensation.taxModel) {
-      compensationBlock.taxModel = {
+      const taxModel = normalizedCompensation.taxModel;
+      const taxModelBlock: Record<string, unknown> = {
         ...(compensationPassthrough?.taxModel || {}),
-        federalRateBps: normalizedCompensation.taxModel.federalRateBps,
-        federalOffset: normalizedCompensation.taxModel.federalOffset,
-        flatRateBps: normalizedCompensation.taxModel.flatRateBps,
-        fixedDeductions: normalizedCompensation.taxModel.fixedDeductions
+        federalRateBps: taxModel.federalRateBps,
+        federalOffset: taxModel.federalOffset
       };
+      if (taxModel.ficaRateBps !== undefined && taxModel.ficaRateBps > 0) {
+        taxModelBlock.ficaRateBps = taxModel.ficaRateBps;
+      }
+      taxModelBlock.flatRateBps = taxModel.flatRateBps;
+      taxModelBlock.fixedDeductions = taxModel.fixedDeductions;
+      compensationBlock.taxModel = taxModelBlock;
     }
 
     compensationBlock.computed = {

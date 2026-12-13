@@ -162,6 +162,77 @@ compensation:
       expect(result?._frontmatterPassthrough).toBeUndefined();
     });
 
+    it('parses pre-tax benefits and the FICA rate', () => {
+      const content = `---
+type: budget
+month: 2026-02
+income: 0
+compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 0
+  retirementPercentBps: 1000
+  benefits: 50
+  reimbursement: 20
+  taxModel:
+    federalRateBps: 2000
+    federalOffset: 50
+    ficaRateBps: 800
+    flatRateBps: 200
+    fixedDeductions: 5
+---
+
+## Items
+- [bill] Rent: 200`;
+
+      const result = parseBudgetMarkdown(content);
+      expect(result?.compensation).toEqual({
+        version: 3,
+        gross: 1000,
+        taxPercentBps: 0,
+        retirementPercentBps: 1000,
+        benefits: 50,
+        reimbursement: 20,
+        taxModel: {
+          federalRateBps: 2000,
+          federalOffset: 50,
+          ficaRateBps: 800,
+          flatRateBps: 200,
+          fixedDeductions: 5
+        }
+      });
+      expect(result?.income).toBe(649);
+      expect(result?._frontmatterPassthrough).toBeUndefined();
+    });
+
+    it('drops zero benefits and a zero FICA rate on parse', () => {
+      const content = `---
+type: budget
+month: 2026-02
+income: 0
+compensation:
+  version: 3
+  gross: 1000
+  taxPercentBps: 0
+  retirementPercentBps: 1000
+  benefits: 0
+  taxModel:
+    federalRateBps: 2000
+    federalOffset: 50
+    ficaRateBps: 0
+    flatRateBps: 1000
+    fixedDeductions: 5
+---
+
+## Items
+- [bill] Rent: 200`;
+
+      const result = parseBudgetMarkdown(content);
+      expect(result?.compensation).not.toHaveProperty('benefits');
+      expect(result?.compensation?.taxModel).not.toHaveProperty('ficaRateBps');
+      expect(result?.income).toBe(665);
+    });
+
     it('drops a zero reimbursement on parse', () => {
       const content = `---
 type: budget
