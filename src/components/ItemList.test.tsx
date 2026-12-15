@@ -2,9 +2,10 @@
 import { h } from 'preact';
 import { useState } from 'preact/hooks';
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/preact';
+import { act, fireEvent, render, screen, within } from '@testing-library/preact';
 import type { BudgetItem, BudgetItemField } from '../parser';
 import type { ItemSortOption } from '../sorting';
+import { setItemBills } from '../bills';
 import { applyItemFieldUpdate, createBudgetItem } from './BudgetView';
 import { ItemList } from './ItemList';
 import { collectAccountOptions, filterAccountOptions } from './AccountSuggest';
@@ -52,9 +53,12 @@ function ItemListHarness({
         spies.onItemUpdate(index, field, value);
         setItems((prev) => prev.map((item, i) => (i === index ? applyItemFieldUpdate(item, field, value) : item)));
       }}
-      onAddItem={(tag, name, amount, account) => {
+      onItemBillsChange={(index, update) => {
+        setItems((prev) => prev.map((item, i) => (i === index ? setItemBills(item, update(item.bills ?? [])) : item)));
+      }}
+      onAddItem={(tag, name, amount, account, bills) => {
         spies.onAddItem(tag, name, amount, account);
-        setItems((prev) => [...prev, createBudgetItem(tag, name, amount, account)]);
+        setItems((prev) => [...prev, createBudgetItem(tag, name, amount, account, bills)]);
       }}
       onDeleteItem={() => {}}
       onReorderItem={() => {}}
@@ -433,5 +437,134 @@ describe('BudgetView item helpers', () => {
     const plain = createBudgetItem('Bill', 'Rent', 500, '  ');
     expect(Object.prototype.hasOwnProperty.call(plain, 'account')).toBe(false);
     expect(createBudgetItem('Bill', 'Rent', 500)).toEqual({ tag: 'Bill', name: 'Rent', amount: 500 });
+  });
+});
+
+describe('ItemList bills', () => {
+  const WITH_BILLS: BudgetItem[] = [
+    { tag: 'Bill', name: 'Rent', amount: 500, account: 'Checking' },
+    setItemBills({ tag: 'Bill', name: 'Yearly Stuff', amount: 0 }, [
+      { name: 'Insurance', amount: 600, everyMonths: 6, dueMonth: 3, amountSet: '2026-01-10' },
+      { name: 'Trash', amount: 60, everyMonths: 3 }
+    ])
+  ];
+  const cell = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+  const commit = (label: string, value: string) => {
+    act(() => cell(label).focus());
+    fireEvent.input(cell(label), { target: { value } });
+    act(() => cell(label).blur());
+  };
+  const amountOf = (row: HTMLElement) => row.querySelector('.budget-item-amount')?.textContent;
+
+  it('opens the sheet from the chevron and from the calculated amount', () => {
+    const { rows } = renderList({ initialItems: WITH_BILLS });
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(amountOf(rows()[1])).toBe('$120');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bills in Yearly Stuff' }));
+    const table = screen.getByRole('table', { name: 'Bills in Yearly Stuff' });
+    expect(within(table).getAllByRole('columnheader').map((th) => th.textContent).filter(Boolean))
+      .toEqual(['Bill', 'Amount', 'Every', 'Due', 'Monthly']);
+    expect(table.querySelector('tfoot')?.textContent).toContain('$1,440.00');
+    // The date is saved in the note for later reading, and is not shown.
+    expect(table.textContent).not.toContain('2026');
+
+    fireEvent.click(rows()[1].querySelector('.budget-item-amount')!);
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('recalculates the row when a bill amount or interval changes', () => {
+    const { rows } = renderList({ initialItems: WITH_BILLS });
+    fireEvent.click(screen.getByRole('button', { name: 'Bills in Yearly Stuff' }));
+
+    commit('Amount of Trash', '$120');
+    expect(amountOf(rows()[1])).toBe('$140');
+    expect(cell('Amount of Trash').value).toBe('120.00');
+
+    fireEvent.change(screen.getByLabelText('How often Trash is due'), { target: { value: '12' } });
+    expect(amountOf(rows()[1])).toBe('$110');
+  });
+
+  it('keeps the saved value on Escape', () => {
+    const { rows } = renderList({ initialItems: WITH_BILLS });
+    fireEvent.click(screen.getByRole('button', { name: 'Bills in Yearly Stuff' }));
+    const input = cell('Amount of Trash');
+    act(() => input.focus());
+    fireEvent.input(input, { target: { value: '999' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+
+    expect(amountOf(rows()[1])).toBe('$120');
+    expect(cell('Amount of Trash').value).toBe('60.00');
+  });
+
+  it('offers smoothed bills in the add row only', () => {
+    const { rows, container } = renderList();
+    expect(container.textContent).not.toContain('Smooth');
+    expect(container.querySelector('.budget-bills-toggle')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Add item' }));
+    fireEvent.click(screen.getByRole('button', { name: /Smooth out bills/ }));
+    const row = rows()[ITEMS.length];
+    expect(row.querySelector('.budget-item-name')?.textContent).toBe('Smoothed Bills');
+    expect(row.querySelector('.budget-item-tag')?.textContent).toBe('Smoothed');
+    expect(amountOf(row)).toBe('$0');
+
+    const name = cell('Name of new bill');
+    expect(document.activeElement).toBe(name);
+    fireEvent.input(name, { target: { value: 'Membership' } });
+    const amount = cell('Amount of new bill');
+    act(() => amount.focus());
+    // The new row becomes a saved row without losing the focus.
+    expect(document.activeElement).toBe(cell('Amount of Membership'));
+    expect(cell('Amount of Membership')).toBe(amount);
+
+    fireEvent.input(amount, { target: { value: '120' } });
+    act(() => amount.blur());
+    expect(amountOf(rows()[ITEMS.length])).toBe('$10');
+  });
+
+  it('keeps what was typed in the add row, and an empty sheet can be opened again', () => {
+    const { rows } = renderList();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add item' }));
+    typeInto(screen.getByPlaceholderText('Item name') as HTMLInputElement, 'Car Costs');
+    typeInto(screen.getByPlaceholderText('Account') as HTMLInputElement, 'Checking');
+    fireEvent.click(screen.getByRole('button', { name: /Smooth out bills/ }));
+    const row = rows()[ITEMS.length];
+    expect(row.querySelector('.budget-item-name')?.textContent).toBe('Car Costs');
+    expect(row.querySelector('.budget-item-account')?.textContent).toBe('Checking');
+
+    const toggle = screen.getByRole('button', { name: 'Bills in Car Costs' });
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('table')).toBeNull();
+    fireEvent.click(toggle);
+    expect(cell('Name of new bill')).not.toBeNull();
+  });
+
+  it('asks once before it removes a bill, and stays smoothed after the last one', () => {
+    const { rows } = renderList({ initialItems: WITH_BILLS });
+    fireEvent.click(screen.getByRole('button', { name: 'Bills in Yearly Stuff' }));
+
+    for (const bill of ['Trash', 'Insurance']) {
+      fireEvent.click(screen.getByRole('button', { name: `Remove ${bill}` }));
+      fireEvent.click(screen.getByRole('button', { name: `Confirm: remove ${bill}` }));
+    }
+
+    expect(amountOf(rows()[1])).toBe('$0');
+    expect(screen.getByRole('button', { name: 'Bills in Yearly Stuff' })).not.toBeNull();
+  });
+
+  it('skips the calculated amount when Tab moves through the fields', () => {
+    const { rows, accountInput } = renderList({ initialItems: [WITH_BILLS[1], WITH_BILLS[0]] });
+    startAccountEdit(rows()[0]);
+    fireEvent.keyDown(accountInput()!, { key: 'Tab' });
+    expect(rows()[1].querySelector('.budget-item-tag-input')).not.toBeNull();
+  });
+
+  it('shows the bills read-only when the list is locked', () => {
+    renderList({ initialItems: WITH_BILLS, disabled: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Bills in Yearly Stuff' }));
+    expect(cell('Amount of Trash').disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: '+ Add bill' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove Trash' })).toBeNull();
   });
 });

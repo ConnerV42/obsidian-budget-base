@@ -2,6 +2,8 @@ import { h } from 'preact';
 import { useState, useRef, useEffect } from 'preact/hooks';
 import { BudgetItem, BudgetItemField, getTagColor, normalizeAccount } from '../parser';
 import { ItemSortOption, detectItemSort } from '../sorting';
+import { BudgetBill, hasBills } from '../bills';
+import { BillSheet } from './BillSheet';
 import { normalizeTag } from './tagSelection';
 import { EditCommitGuard } from './editCommitGuard';
 import { AccountSuggestInput, collectAccountOptions } from './AccountSuggest';
@@ -12,7 +14,8 @@ interface ItemListProps {
   disabled?: boolean;
   disabledMessage?: string;
   onItemUpdate: (index: number, field: BudgetItemField, value: string | number) => void;
-  onAddItem: (tag: string, name: string, amount: number, account?: string) => void;
+  onItemBillsChange: (index: number, update: (bills: BudgetBill[]) => BudgetBill[]) => void;
+  onAddItem: (tag: string, name: string, amount: number, account?: string, bills?: BudgetBill[]) => void;
   onDeleteItem: (index: number) => void;
   onReorderItem: (fromIndex: number, toIndex: number) => void;
   onSortItems: (sortBy: ItemSortOption) => void;
@@ -23,7 +26,18 @@ type EditingField = { index: number; field: BudgetItemField } | null;
 // Tab moves through the fields of a row in this order.
 const FIELD_ORDER: BudgetItemField[] = ['tag', 'name', 'account', 'amount'];
 
-const EMPTY_NEW_ITEM = { tag: 'Item', name: '', account: '', amount: '0' };
+// With bills the amount is calculated, so there is no amount field to edit.
+const getEditableFields = (item: BudgetItem): BudgetItemField[] =>
+  hasBills(item) ? FIELD_ORDER.filter((field) => field !== 'amount') : FIELD_ORDER;
+
+// The row whose bill sheet is open. The name guards against the index pointing
+// at another row after the note changed on disk.
+type OpenBills = { index: number; name: string } | null;
+
+const DEFAULT_NEW_TAG = 'Item';
+const SMOOTHED_TAG = 'Smoothed';
+const SMOOTHED_NAME = 'Smoothed Bills';
+const EMPTY_NEW_ITEM = { tag: DEFAULT_NEW_TAG, name: '', account: '', amount: '0' };
 
 interface SortColumn {
   label: string;
@@ -42,6 +56,14 @@ const SORT_COLUMNS: Record<'name' | 'account' | 'amount', SortColumn> = {
 
 const getFieldValue = (item: BudgetItem, field: BudgetItemField): string | number =>
   field === 'account' ? item.account ?? '' : item[field];
+
+// Where the row at `index` ends up after the row at `from` moves to `to`.
+const indexAfterMove = (index: number, from: number, to: number): number => {
+  if (index === from) return to;
+  if (from < index && index <= to) return index - 1;
+  if (to <= index && index < from) return index + 1;
+  return index;
+};
 
 // Capitalize first letter of a string
 const capitalizeFirst = (str: string) => {
@@ -70,6 +92,7 @@ export function ItemList({
   disabled = false,
   disabledMessage = 'Set compensation first to unlock allocation editing.',
   onItemUpdate, 
+  onItemBillsChange,
   onAddItem, 
   onDeleteItem, 
   onReorderItem,
@@ -89,6 +112,8 @@ export function ItemList({
   const [focusedRowIndex, setFocusedRowIndex] = useState<number | null>(null);
   const [pendingDeleteIndex, setPendingDeleteIndex] = useState<number | null>(null);
   
+  const [openBills, setOpenBills] = useState<OpenBills>(null);
+
   const inputRef = useRef<HTMLInputElement>(null);
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
   const dragOverRef = useRef<number | null>(null);
@@ -102,6 +127,18 @@ export function ItemList({
   const stopEditing = () => {
     editingRef.current = null;
     setEditing(null);
+  };
+
+  const isBillsOpen = (index: number) =>
+    openBills?.index === index && openBills.name === items[index]?.name && hasBills(items[index]);
+
+  const toggleBills = (index: number) => {
+    // Closing removes the cell being typed in, and not every browser fires blur then.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && listRef.current?.contains(active)) active.blur();
+    setFocusedRowIndex(index);
+    setPendingDeleteIndex(null);
+    setOpenBills(isBillsOpen(index) ? null : { index, name: items[index].name });
   };
 
   const setItemRef = (index: number) => (el: HTMLDivElement | null) => {
@@ -178,6 +215,9 @@ export function ItemList({
     }
     
     stopEditing();
+    if (field === 'name' && isBillsOpen(index)) {
+      setOpenBills({ index, name: String(value) });
+    }
     onItemUpdate(index, field, value);
   };
 
@@ -201,7 +241,7 @@ export function ItemList({
     if (!editing) return;
     
     const { index, field } = editing;
-    const fields = FIELD_ORDER;
+    const fields = getEditableFields(items[index]);
     const currentFieldIndex = fields.indexOf(field);
     
     saveEdit();
@@ -222,7 +262,8 @@ export function ItemList({
         startEditing(index, prevField, getFieldValue(item, prevField));
       } else if (index > 0) {
         const item = items[index - 1];
-        startEditing(index - 1, 'amount', item.amount);
+        const lastField = getEditableFields(item).slice(-1)[0];
+        startEditing(index - 1, lastField, getFieldValue(item, lastField));
       }
     }
   };
@@ -346,6 +387,7 @@ export function ItemList({
 
       const toIndex = dragOverRef.current;
       if (toIndex !== null && toIndex !== index) {
+        setOpenBills((open) => open && { ...open, index: indexAfterMove(open.index, index, toIndex) });
         onReorderItem(index, toIndex);
       }
 
@@ -362,11 +404,24 @@ export function ItemList({
     if (disabled) return;
     if (newItem.name.trim()) {
       const amount = parseFloat(newItem.amount.replace(/[^0-9.-]/g, '')) || 0;
-      const tag = capitalizeFirst(newItem.tag.trim()) || 'Item';
+      const tag = capitalizeFirst(newItem.tag.trim()) || DEFAULT_NEW_TAG;
       onAddItem(tag, newItem.name.trim(), amount, normalizeAccount(newItem.account));
       setNewItem(EMPTY_NEW_ITEM);
       setIsAdding(false);
     }
+  };
+
+  // Anything already typed in the add row is kept.
+  const handleAddSmoothedItem = () => {
+    if (disabled) return;
+    const typedTag = capitalizeFirst(newItem.tag.trim());
+    const tag = typedTag && typedTag !== DEFAULT_NEW_TAG ? typedTag : SMOOTHED_TAG;
+    const name = newItem.name.trim() || SMOOTHED_NAME;
+    setOpenBills({ index: items.length, name });
+    setFocusedRowIndex(items.length);
+    onAddItem(tag, name, 0, normalizeAccount(newItem.account), []);
+    setNewItem(EMPTY_NEW_ITEM);
+    setIsAdding(false);
   };
 
   const handleAddKeyDown = (e: KeyboardEvent) => {
@@ -398,6 +453,7 @@ export function ItemList({
           // Row indexes change with the order, so drop row-bound state.
           setFocusedRowIndex(null);
           setPendingDeleteIndex(null);
+          setOpenBills(null);
           onSortItems(nextSort);
         }}
       >
@@ -483,11 +539,32 @@ export function ItemList({
       }
       setPendingDeleteIndex(null);
       setFocusedRowIndex(null);
+      setOpenBills((open) => {
+        if (!open || open.index === index) return null;
+        return open.index > index ? { ...open, index: open.index - 1 } : open;
+      });
       onDeleteItem(index);
       return;
     }
     setPendingDeleteIndex(index);
     schedulePendingDeleteReset();
+  };
+
+  const renderBillsToggle = (item: BudgetItem, index: number) => {
+    const open = isBillsOpen(index);
+    return (
+      <button
+        type="button"
+        className={`budget-bills-toggle ${open ? 'open' : ''}`}
+        aria-expanded={open}
+        aria-label={`Bills in ${item.name}`}
+        onClick={(e) => { e.stopPropagation(); toggleBills(index); }}
+      >
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <path d="M5 3l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      </button>
+    );
   };
 
   const renderEditableField = (item: BudgetItem, index: number, field: 'tag' | 'name' | 'amount') => {
@@ -508,6 +585,19 @@ export function ItemList({
         );
       }
       return <span className="budget-item-name">{item.name}</span>;
+    }
+
+    if (field === 'amount' && hasBills(item)) {
+      return (
+        <button
+          type="button"
+          className="budget-item-amount budget-item-amount-calculated"
+          title="Calculated from its bills"
+          onClick={(e) => { e.stopPropagation(); toggleBills(index); }}
+        >
+          {formatCurrency(item.amount)}
+        </button>
+      );
     }
 
     const isEditing = editing?.index === index && editing?.field === field;
@@ -622,89 +712,107 @@ export function ItemList({
         <div
           ref={setItemRef(index)}
           key={`${index}-${item.name}`}
-          className={`budget-item ${draggedIndex === index ? 'dragging' : ''} ${dragOverIndex === index ? 'drag-over' : ''} ${focusedRowIndex === index ? 'row-focused' : ''}`}
-          onClick={() => {
-            setFocusedRowIndex(index);
-            if (pendingDeleteIndex !== index) {
-              setPendingDeleteIndex(null);
-            }
-          }}
+          className="budget-item-group"
         >
-          <div className="budget-item-left">
-            <span
-              className="budget-item-drag-handle"
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => handlePointerDown(e as unknown as PointerEvent, index)}
-            >⋮⋮</span>
-            {renderEditableField(item, index, 'name')}
-            {renderEditableField(item, index, 'tag')}
+          <div
+            className={`budget-item ${draggedIndex === index ? 'dragging' : ''} ${dragOverIndex === index ? 'drag-over' : ''} ${focusedRowIndex === index ? 'row-focused' : ''}`}
+            onClick={() => {
+              setFocusedRowIndex(index);
+              if (pendingDeleteIndex !== index) {
+                setPendingDeleteIndex(null);
+              }
+            }}
+          >
+            <div className="budget-item-left">
+              <span
+                className="budget-item-drag-handle"
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => handlePointerDown(e as unknown as PointerEvent, index)}
+              >⋮⋮</span>
+              {hasBills(item) && renderBillsToggle(item, index)}
+              {renderEditableField(item, index, 'name')}
+              {renderEditableField(item, index, 'tag')}
+            </div>
+            {renderAccountCell(item, index)}
+            <div className="budget-item-right">
+              {renderEditableField(item, index, 'amount')}
+              <button
+                className={`budget-item-delete ${pendingDeleteIndex === index ? 'confirming' : ''}`}
+                disabled={disabled}
+                onClick={(e) => handleDeleteClick(e, index)}
+                title={pendingDeleteIndex === index ? 'Tap again to confirm delete' : 'Delete item'}
+              >
+                {pendingDeleteIndex === index ? 'Delete?' : '×'}
+              </button>
+            </div>
           </div>
-          {renderAccountCell(item, index)}
-          <div className="budget-item-right">
-            {renderEditableField(item, index, 'amount')}
-            <button
-              className={`budget-item-delete ${pendingDeleteIndex === index ? 'confirming' : ''}`}
+          {isBillsOpen(index) && (
+            <BillSheet
+              itemName={item.name}
+              bills={item.bills ?? []}
               disabled={disabled}
-              onClick={(e) => handleDeleteClick(e, index)}
-              title={pendingDeleteIndex === index ? 'Tap again to confirm delete' : 'Delete item'}
-            >
-              {pendingDeleteIndex === index ? 'Delete?' : '×'}
-            </button>
-          </div>
+              onChange={(update) => onItemBillsChange(index, update)}
+            />
+          )}
         </div>
       ))}
-      
+
       {!disabled && isAdding ? (
-        <div className="budget-item budget-item-adding">
-          <div className="budget-item-left">
-            <span className="budget-item-drag-handle" style={{ opacity: 0 }}>⋮⋮</span>
-            <input
-              type="text"
-              className="budget-item-tag-input budget-inline-edit-input"
-              placeholder="tag"
-              value={newItem.tag}
-              size={Math.min(Math.max(newItem.tag.length, 4), 10)}
-              onInput={(e) => setNewItem({ ...newItem, tag: (e.target as HTMLInputElement).value })}
-              onKeyDown={handleAddKeyDown}
-              autoFocus
-            />
-            <input
-              type="text"
-              className="budget-item-name-input budget-inline-edit-input budget-inline-edit-flex"
-              placeholder="Item name"
-              value={newItem.name}
-              onInput={(e) => setNewItem({ ...newItem, name: (e.target as HTMLInputElement).value })}
-              onKeyDown={handleAddKeyDown}
-            />
+        <div className="budget-item-add-form">
+          <div className="budget-item budget-item-adding">
+            <div className="budget-item-left">
+              <span className="budget-item-drag-handle" style={{ opacity: 0 }}>⋮⋮</span>
+              <input
+                type="text"
+                className="budget-item-tag-input budget-inline-edit-input"
+                placeholder="tag"
+                value={newItem.tag}
+                size={Math.min(Math.max(newItem.tag.length, 4), 10)}
+                onInput={(e) => setNewItem({ ...newItem, tag: (e.target as HTMLInputElement).value })}
+                onKeyDown={handleAddKeyDown}
+                autoFocus
+              />
+              <input
+                type="text"
+                className="budget-item-name-input budget-inline-edit-input budget-inline-edit-flex"
+                placeholder="Item name"
+                value={newItem.name}
+                onInput={(e) => setNewItem({ ...newItem, name: (e.target as HTMLInputElement).value })}
+                onKeyDown={handleAddKeyDown}
+              />
+            </div>
+            <div className="budget-item-account-cell">
+              <AccountSuggestInput
+                value={newItem.account}
+                options={accountOptions}
+                className="budget-item-account-input budget-inline-edit-input"
+                placeholder="Account"
+                onInput={(account) => setNewItem({ ...newItem, account })}
+                onPick={(account) => setNewItem({ ...newItem, account })}
+                onKeyDown={handleAddKeyDown}
+              />
+            </div>
+            <div className="budget-item-right">
+              <input
+                type="text"
+                className="budget-item-input budget-inline-edit-input"
+                placeholder="0"
+                value={newItem.amount}
+                size={Math.min(Math.max(newItem.amount.length, 4), 10)}
+                enterKeyHint="done"
+                autoCapitalize="off"
+                autoComplete="off"
+                spellCheck={false}
+                onInput={(e) => setNewItem({ ...newItem, amount: (e.target as HTMLInputElement).value })}
+                onKeyDown={handleAddKeyDown}
+              />
+              <button className="budget-item-save" onClick={handleAddItem}>✓</button>
+              <button className="budget-item-cancel" onClick={() => setIsAdding(false)}>×</button>
+            </div>
           </div>
-          <div className="budget-item-account-cell">
-            <AccountSuggestInput
-              value={newItem.account}
-              options={accountOptions}
-              className="budget-item-account-input budget-inline-edit-input"
-              placeholder="Account"
-              onInput={(account) => setNewItem({ ...newItem, account })}
-              onPick={(account) => setNewItem({ ...newItem, account })}
-              onKeyDown={handleAddKeyDown}
-            />
-          </div>
-          <div className="budget-item-right">
-            <input
-              type="text"
-              className="budget-item-input budget-inline-edit-input"
-              placeholder="0"
-              value={newItem.amount}
-              size={Math.min(Math.max(newItem.amount.length, 4), 10)}
-              enterKeyHint="done"
-              autoCapitalize="off"
-              autoComplete="off"
-              spellCheck={false}
-              onInput={(e) => setNewItem({ ...newItem, amount: (e.target as HTMLInputElement).value })}
-              onKeyDown={handleAddKeyDown}
-            />
-            <button className="budget-item-save" onClick={handleAddItem}>✓</button>
-            <button className="budget-item-cancel" onClick={() => setIsAdding(false)}>×</button>
-          </div>
+          <button type="button" className="budget-add-smoothed-btn" onClick={handleAddSmoothedItem}>
+            Not due every month? <strong>Smooth out bills</strong>
+          </button>
         </div>
       ) : !disabled ? (
         <button className="budget-add-item-btn" onClick={() => setIsAdding(true)}>

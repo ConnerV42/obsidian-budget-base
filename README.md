@@ -127,6 +127,21 @@ income: 5000
 
 Each `## Heading` holds one table. `Account` is optional: it names the account the money is drawn from. Notes that use the older list form (`- [tag] Name: amount`) still open; the plugin rewrites them as a table on the first edit.
 
+A smoothed item is a small sinking fund: it holds bills that are not due every month, and its amount is what to set aside each month. The plugin saves the bills in a second table:
+
+```markdown
+## Bills: Smoothed Bills
+
+The Amount of this item is the monthly total of these bills, rounded up to a whole dollar.
+
+| Bill | Amount | Every | Due | Amount Set | Monthly |
+| --- | --- | --- | --- | --- | --- |
+| Insurance | 600 | 6 months | Mar | 2026-01-10 | 100 |
+| Trash | 60 | 3 months | Mar | 2026-01-10 | 20 |
+```
+
+`Amount` is the full amount of one bill. The plugin calculates `Monthly` and the item amount. `Amount Set` is the day you last changed the amount. It is saved in the note and not shown in the dashboard.
+
 ### Compensation (take-home equation)
 
 The header shows one equation and computes `income` (take-home) from it:
@@ -210,12 +225,14 @@ Notes with `compensation.version` 1 or 2 (or no version) applied the tax percent
 | `bill` | Fixed expenses | 🔴 Red |
 | `sub` | Subscriptions | 🟠 Amber |
 | `flex` | Discretionary spending | 🟣 Violet |
+| `smoothed` | Bills that are not due every month | 🟢 Muted green |
 
 ### Interaction
 
 - **Edit amounts** — Click any dollar value to edit inline
 - **Add items** — Click "+ Add item" at the bottom of the list
 - **Set an account** — Click the Account cell of an item; accounts already used in the note are suggested
+- **Smooth out yearly and quarterly bills** — Click "+ Add item", then **Smooth out bills**. Enter the full amount of each bill and how often it is due; the item amount becomes the monthly total. Click the arrow to open or close the list
 - **Sort items** — Click a column header (Item, Account, Amount), or use the pane menu (`...`)
 - **Delete items** — Hover and click the × button
 - **Reorder items** — Drag by the ⋮⋮ handle

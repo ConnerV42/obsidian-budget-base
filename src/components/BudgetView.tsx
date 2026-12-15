@@ -9,6 +9,7 @@ import {
   normalizeAccount
 } from '../parser';
 import { ItemSortOption, sortBudgetData } from '../sorting';
+import { BudgetBill, hasBills, setItemBills } from '../bills';
 import { BudgetHeader } from './BudgetHeader';
 import { ItemList } from './ItemList';
 import { AllocationPieChart } from './AllocationPieChart';
@@ -129,6 +130,8 @@ export const applyItemFieldUpdate = (
   const next = { ...item };
 
   if (field === 'amount') {
+    // With bills the amount is calculated, so it cannot be typed over.
+    if (hasBills(item)) return item;
     next.amount = typeof value === 'number' ? value : parseFloat(String(value)) || 0;
   } else if (field === 'name') {
     next.name = String(value);
@@ -151,12 +154,14 @@ export const createBudgetItem = (
   tag: string,
   name: string,
   amount: number,
-  account?: string
+  account?: string,
+  bills?: BudgetBill[]
 ): BudgetItem => {
   const normalizedAccount = normalizeAccount(account);
-  return normalizedAccount
+  const item: BudgetItem = normalizedAccount
     ? { tag, name, amount, account: normalizedAccount }
     : { tag, name, amount };
+  return bills ? setItemBills(item, bills) : item;
 };
 
 export const monthFromIsoDate = (paycheckDate: string): string | null => {
@@ -546,11 +551,32 @@ export function BudgetView({
     });
   };
 
-  const handleAddItem = (tag: string, name: string, amount: number, account?: string) => {
+  const handleItemBillsChange = (index: number, update: (bills: BudgetBill[]) => BudgetBill[]) => {
     if (allocationsLocked) return;
     onUpdate((prev) => {
       const prevItems = flattenItems(prev);
-      const newItems = [...prevItems, createBudgetItem(tag, name, amount, account)];
+      const currentItem = prevItems[index];
+      if (!currentItem) return prev;
+
+      const prevBills = currentItem.bills ?? [];
+      const nextBills = update(prevBills);
+      if (nextBills === prevBills) return prev;
+
+      return {
+        ...prev,
+        categories: [{
+          name: 'Items',
+          items: prevItems.map((item, i) => (i === index ? setItemBills(item, nextBills) : item))
+        }]
+      };
+    });
+  };
+
+  const handleAddItem = (tag: string, name: string, amount: number, account?: string, bills?: BudgetBill[]) => {
+    if (allocationsLocked) return;
+    onUpdate((prev) => {
+      const prevItems = flattenItems(prev);
+      const newItems = [...prevItems, createBudgetItem(tag, name, amount, account, bills)];
       return {
         ...prev,
         categories: [{ name: 'Items', items: newItems }]
@@ -939,6 +965,7 @@ export function BudgetView({
               disabled={allocationsLocked}
               disabledMessage="Compensation is required before allocation editing. Set gross/tax/retirement above to initialize frontmatter."
               onItemUpdate={handleItemUpdate}
+              onItemBillsChange={handleItemBillsChange}
               onAddItem={handleAddItem}
               onDeleteItem={handleDeleteItem}
               onReorderItem={handleReorderItem}

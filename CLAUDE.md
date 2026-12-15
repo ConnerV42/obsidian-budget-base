@@ -6,7 +6,9 @@ The plugin renders the note as a Preact dashboard and writes edits back to the s
 ## Privacy rule (public repo)
 
 - This repo is public. Never commit personal data: no vault names or paths, no real pay or tax figures, no employer or bank names, no personal note names, no screenshots of real budgets.
-- Tests, fixtures, docs, and commit messages use round synthetic numbers (gross 1000, rent 500).
+- Personal data includes anything that identifies the owner's finances: real item, bill, subscription, biller, insurer, or account names; their amounts, due dates, and renewal dates; balances. Do not copy these from the vault, a chat, or a mockup, not even into a code comment or a test name.
+- Tests, fixtures, docs, and commit messages use round synthetic numbers (gross 1000, rent 500) and generic names (Insurance, Trash, Membership, Checking).
+- Before each commit, compare the full diff, the new files, and the built `main.js` with the names and amounts in the owner's budget notes. Fix every real match first. Git history is public too: a later commit does not remove a leak.
 - The vault location lives only in `.vault-path` (gitignored) or the `VAULT` env var. Get the vault name at runtime with `obsidian vaults verbose`; never copy that output into tracked files. `KANBAN.md` is also gitignored.
 
 ## Architecture
@@ -18,6 +20,7 @@ Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `
 | `src/main.ts` | Entry. Registers view `budgetbase-dashboard`, commands, ribbon, `file-open` handler (budget notes open as dashboard), next-month clone, item sort. `onunload` detaches all dashboard leaves. |
 | `src/parser.ts` | Types, frontmatter and body parse, serialize, unknown-key passthrough, compensation migration. |
 | `src/compensation.ts` | Normalize and compute compensation in integer cents. |
+| `src/bills.ts` | Bills inside an item: monthly math in cents, normalize, add/update/remove, text forms of `Every` and `Due`, section labels. |
 | `src/yamlAdapter.ts` | Obsidian `parseYaml`/`stringifyYaml` at runtime; strict fallback (used in tests) refuses unsupported YAML. |
 | `src/writeQueue.ts` | `LatestWriteQueue`: coalesces updates, writes only the latest snapshot. |
 | `src/services/budgetPersistence.ts` | Per-file sync state, external-change detection, conflict latch and resolution. |
@@ -26,6 +29,7 @@ Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `
 | `src/components/BudgetView.tsx` | Root UI: header, item list, chart, splitter, mobile list/chart toggle, pinch scale, conflict banner. |
 | `src/components/BudgetHeader.tsx` | Date title and the compensation equation with inline edit slots. |
 | `src/sorting.ts` | Item sort options, `detectItemSort` (which sort the list is in now), `sortBudgetData`. |
+| `src/components/BillSheet.tsx` | The bill table that opens under an item row. |
 | `src/components/ItemList.tsx`, `AllocationPieChart.tsx` | Items (column header sort, inline edit, account suggestions, drag reorder, add, delete) and the donut chart. |
 | `src/settings.ts`, `src/mobileUiScale.ts`, `styles.css` | Settings tab; mobile scale clamp (0.5–1.35); all styles (mobile rules in `@media (max-width: 768px), (pointer: coarse)`). |
 
@@ -72,6 +76,11 @@ compensation:
 - The Markdown is for LLMs to read; the owner edits only through the dashboard. Keep the body self-describing. Compatibility with older plugin versions is not a goal.
 - Parse maps columns by header name (any order, any letter case). `Item` and `Amount` are required; a missing or empty `Tag` becomes `Item`. `\|` is a literal pipe in a cell. `$` and commas are stripped from amounts. Rows without a name are skipped. Unknown columns are dropped.
 - `Account` is optional: the account the money is drawn from. `BudgetItem.account` is absent when the cell is empty, never `''`. `normalizeAccount` trims and collapses whitespace and keeps letter case.
+- `BudgetItem.bills` marks a smoothed item and holds bills that are not due every month. An empty list is valid (amount 0) and writes an empty table, so the row keeps its arrow. The tag is only a label; never attach behavior to it. The only way to make a smoothed item is the `Smooth out bills` line in the add row. Each item with bills gets a section after the categories: `## Bills: <item name>`, one fixed sentence, and a table `Bill | Amount | Every | Due | Amount Set | Monthly`. Any section whose table has a `Bill` and an `Amount` column is a bill section, not a category. Items that share a name get ` #2`, ` #3` in the heading (`buildBillSectionLabels`).
+- With bills, the item `Amount` is derived: yearly total ÷ 12, rounded up to a whole dollar. `Monthly` and the item `Amount` are caches. `Every` is `N months` or `N years`; `Due` is a month name or empty.
+- `Amount Set` (`amountSet`) is the day the bill amount last changed. It is for LLMs that read the note; do not show it in the UI.
+- A bill section with bills whose item is gone becomes an item again, so no bill is lost. Plugin versions before 0.1.11 drop bill sections on their first write.
+- A budget note never reads, compares with, or updates another note. The next-month clone copies the bills.
 - Legacy list items `- [tag] Name: amount` still parse (the last colon splits name and amount). On those lines only, a trailing ` - Account` on the name becomes the account. The first write converts the note to tables.
 - The dashboard shows one flat item list. Any item edit or sort rewrites the body into a single `## Items` category. A sort (column header click or pane menu) is a one-time reorder of the note; the header arrow comes from `detectItemSort`, not from stored state.
 - Without a `compensation` block the header shows zeros, allocations are locked, and the first header edit creates the block.
@@ -83,7 +92,8 @@ compensation:
 - A conflict pauses writes, keeps local edits, and persists in plugin data (`conflictsByFilePath`) across reloads. Banner actions: Use Remote, Retry Local (writes only if disk still equals the conflict checkpoint), Open Diff.
 - Change detection is a string compare, so serialization must be byte-deterministic.
 - Mobile layout = `matchMedia('(max-width: 768px), (pointer: coarse)')`. An edge icon toggles List/Chart. Pinch sets `mobileUiScale`; dragging the icon sets `mobileEdgeIconY`. Both live in plugin settings, not in the note.
-- The item list keeps the `Item | Account | Amount` columns and header at every width; there is no stacked layout. `.budget-item-list` is a size container (`budget-items`). At 520px or less the columns tighten. At 440px or less the tag is a color dot after the name, and the drag handle and delete button take room only in the selected row (`row-focused`) or the dragged row.
+- The item list keeps the `Item | Account | Amount` columns and header at every width; there is no stacked layout. `.budget-item-list` is a size container (`budget-items`). At 520px or less the columns tighten and the bill table hides `Due`. At 440px or less the tag is a color dot after the name, and the drag handle and delete button take room only in the selected row (`row-focused`) or the dragged row.
+- Obsidian marks an open foldable or a tablet `is-tablet` and pads its buttons with `.is-tablet button:not(.clickable-icon)` (specificity 0,2,1). A new button needs a stronger selector. Test with the body classes `is-mobile is-tablet is-ios` and `is-mobile is-phone is-ios`.
 - The phone gets the plugin through Obsidian Sync of the vault plugin folder. The CLI cannot reach the phone.
 
 ## Compensation model (v3, current)

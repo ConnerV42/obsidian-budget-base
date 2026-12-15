@@ -9,12 +9,24 @@ import {
   convertGrossBasisTaxPercentBps,
   normalizeCompensation
 } from './compensation';
+import {
+  BudgetBill,
+  billMonthlyShare,
+  buildBillSectionLabels,
+  formatDueMonth,
+  formatEveryMonths,
+  normalizeBill,
+  parseDueMonth,
+  parseEveryMonths,
+  setItemBills
+} from './bills';
 
 export interface BudgetItem {
   tag: string;      // vault, roth, bill, sub, flex, etc.
   name: string;     // Display name
   amount: number;   // Dollar amount
   account?: string; // Account the money is drawn from; absent when not set
+  bills?: BudgetBill[]; // Present on a smoothed item, even when empty. The amount is derived from them
 }
 
 export type BudgetItemField = 'tag' | 'name' | 'account' | 'amount';
@@ -195,6 +207,12 @@ const ITEM_TABLE_HEADER = '| Item | Tag | Account | Amount |';
 const ITEM_TABLE_SEPARATOR = '| --- | --- | --- | --- |';
 const LEGACY_ACCOUNT_SEPARATOR = ' - ';
 const DEFAULT_ITEM_TAG = 'Item';
+const BILL_SECTION_PREFIX = 'Bills: ';
+const BILL_SECTION_NOTE =
+  'The Amount of this item is the monthly total of these bills, rounded up to a whole dollar.';
+const BILL_TABLE_HEADER = '| Bill | Amount | Every | Due | Amount Set | Monthly |';
+const BILL_TABLE_SEPARATOR = '| --- | --- | --- | --- | --- | --- |';
+const ORPHAN_BILLS_TAG = 'Bill';
 
 interface ItemTableColumns {
   name: number;
@@ -252,6 +270,81 @@ function resolveItemTableColumns(headerCells: string[]): ItemTableColumns | null
     tag: labels.indexOf('tag'),
     account: labels.indexOf('account')
   };
+}
+
+interface BillTableColumns {
+  name: number;
+  amount: number;
+  every: number;      // -1 when the table has no such column
+  due: number;        // -1 when the table has no such column
+  amountSet: number;  // -1 when the table has no such column
+}
+
+/** Returns null when the row is not a bill table header. `Monthly` is calculated, so it is not read. */
+function resolveBillTableColumns(headerCells: string[]): BillTableColumns | null {
+  const labels = headerCells.map((cell) => cell.toLowerCase());
+  const name = labels.indexOf('bill');
+  const amount = labels.indexOf('amount');
+  if (name === -1 || amount === -1) return null;
+
+  return {
+    name,
+    amount,
+    every: labels.indexOf('every'),
+    due: labels.indexOf('due'),
+    amountSet: labels.indexOf('amount set')
+  };
+}
+
+function parseBillTableRow(cells: string[], columns: BillTableColumns): BudgetBill | null {
+  const cell = (column: number) => (column >= 0 ? cells[column] ?? '' : '');
+  return normalizeBill({
+    name: cell(columns.name),
+    amount: parseAmount(cell(columns.amount)),
+    everyMonths: parseEveryMonths(cell(columns.every)),
+    dueMonth: parseDueMonth(cell(columns.due)),
+    amountSet: cell(columns.amountSet)
+  });
+}
+
+interface BillSection {
+  label: string;
+  bills: BudgetBill[];
+}
+
+/**
+ * Give each bill section to the item it names. A section whose item is gone
+ * (renamed by hand, for example) becomes an item again, so no bill is lost.
+ */
+function attachBillSections(categories: BudgetCategory[], sections: BillSection[]): void {
+  if (sections.length === 0) return;
+
+  const labels = buildBillSectionLabels(categories.flatMap((category) => category.items));
+  const billsByLabel = new Map<string, BudgetBill[]>();
+  for (const section of sections) {
+    billsByLabel.set(section.label, [...(billsByLabel.get(section.label) ?? []), ...section.bills]);
+  }
+
+  let index = 0;
+  for (const category of categories) {
+    category.items = category.items.map((item) => {
+      const label = labels[index++];
+      const bills = billsByLabel.get(label);
+      if (!bills) return item;
+      billsByLabel.delete(label);
+      return setItemBills(item, bills);
+    });
+  }
+
+  const orphans = [...billsByLabel].filter(([, bills]) => bills.length > 0);
+  if (orphans.length === 0) return;
+  if (categories.length === 0) {
+    categories.push({ name: 'Items', items: [] });
+  }
+  const lastCategory = categories[categories.length - 1];
+  for (const [name, bills] of orphans) {
+    lastCategory.items.push(setItemBills({ tag: ORPHAN_BILLS_TAG, name, amount: 0 }, bills));
+  }
 }
 
 function isTableSeparatorRow(cells: string[]): boolean {
@@ -321,11 +414,35 @@ function formatTableCell(value: string): string {
     .replace(/\|/g, '\\|');
 }
 
+function serializeBillSection(label: string, bills: BudgetBill[]): string {
+  let content = `## ${BILL_SECTION_PREFIX}${label}\n\n${BILL_SECTION_NOTE}\n\n`;
+  content += `${BILL_TABLE_HEADER}\n${BILL_TABLE_SEPARATOR}\n`;
+  for (const bill of bills) {
+    const cells = [
+      formatTableCell(bill.name),
+      String(bill.amount),
+      formatEveryMonths(bill.everyMonths),
+      formatDueMonth(bill.dueMonth),
+      bill.amountSet ?? '',
+      String(billMonthlyShare(bill))
+    ];
+    content += `| ${cells.join(' | ')} |\n`;
+  }
+  return `${content}\n`;
+}
+
 /**
- * Serialize categories as the note body: one item table per `## Category`.
- * All four columns are always written, in this order.
+ * Serialize categories as the note body: one item table per `## Category`, then
+ * one bill table per item that has bills. All columns are always written, in
+ * this order.
  */
-export function serializeBudgetCategories(categories: BudgetCategory[]): string {
+export function serializeBudgetCategories(sourceCategories: BudgetCategory[]): string {
+  // The bills decide the amount, so derive it again before it is written.
+  const categories = sourceCategories.map((category) => ({
+    ...category,
+    items: category.items.map((item) => (item.bills ? setItemBills(item, item.bills) : item))
+  }));
+
   let content = '';
   for (const category of categories) {
     content += `## ${category.name}\n\n`;
@@ -341,6 +458,14 @@ export function serializeBudgetCategories(categories: BudgetCategory[]): string 
     }
     content += '\n';
   }
+
+  const items = categories.flatMap((category) => category.items);
+  const labels = buildBillSectionLabels(items);
+  items.forEach((item, index) => {
+    if (item.bills) {
+      content += serializeBillSection(labels[index], item.bills);
+    }
+  });
   return content;
 }
 
@@ -603,7 +728,18 @@ export function parseBudgetMarkdown(content: string): BudgetData | null {
   let currentCategory: BudgetCategory | null = null;
   // Column layout of the item table being read; null when not inside a table.
   let tableColumns: ItemTableColumns | null = null;
+  let billColumns: BillTableColumns | null = null;
   let expectTableSeparator = false;
+
+  // A section that holds a bill table is not a category.
+  const billSections: BillSection[] = [];
+  let currentBillSection: BillSection | null = null;
+  const closeSection = () => {
+    if (currentCategory && !(currentBillSection && currentCategory.items.length === 0)) {
+      categories.push(currentCategory);
+    }
+    currentBillSection = null;
+  };
 
   const lines = body.split('\n');
 
@@ -611,14 +747,13 @@ export function parseBudgetMarkdown(content: string): BudgetData | null {
     // Check for category header (## Category Name)
     const categoryMatch = line.match(/^##\s+(.+)/);
     if (categoryMatch) {
-      if (currentCategory) {
-        categories.push(currentCategory);
-      }
+      closeSection();
       currentCategory = {
         name: categoryMatch[1].trim(),
         items: []
       };
       tableColumns = null;
+      billColumns = null;
       expectTableSeparator = false;
       continue;
     }
@@ -628,9 +763,20 @@ export function parseBudgetMarkdown(content: string): BudgetData | null {
     if (tableCells) {
       if (!currentCategory) continue;
 
-      if (!tableColumns) {
+      if (!tableColumns && !billColumns) {
         tableColumns = resolveItemTableColumns(tableCells);
-        expectTableSeparator = tableColumns !== null;
+        billColumns = tableColumns ? null : resolveBillTableColumns(tableCells);
+        expectTableSeparator = tableColumns !== null || billColumns !== null;
+        if (billColumns && !currentBillSection) {
+          const heading = currentCategory.name;
+          currentBillSection = {
+            label: heading.startsWith(BILL_SECTION_PREFIX)
+              ? heading.slice(BILL_SECTION_PREFIX.length).trim()
+              : heading,
+            bills: []
+          };
+          billSections.push(currentBillSection);
+        }
         continue;
       }
 
@@ -639,7 +785,15 @@ export function parseBudgetMarkdown(content: string): BudgetData | null {
         if (isTableSeparatorRow(tableCells)) continue;
       }
 
-      const item = parseItemTableRow(tableCells, tableColumns);
+      if (billColumns) {
+        const bill = parseBillTableRow(tableCells, billColumns);
+        if (bill) {
+          currentBillSection?.bills.push(bill);
+        }
+        continue;
+      }
+
+      const item = tableColumns ? parseItemTableRow(tableCells, tableColumns) : null;
       if (item) {
         currentCategory.items.push(item);
       }
@@ -648,6 +802,7 @@ export function parseBudgetMarkdown(content: string): BudgetData | null {
 
     // Any other line ends the current table.
     tableColumns = null;
+    billColumns = null;
     expectTableSeparator = false;
 
     // Check for a legacy list item (- [tag] Name: amount)
@@ -658,9 +813,8 @@ export function parseBudgetMarkdown(content: string): BudgetData | null {
   }
 
   // Don't forget the last category
-  if (currentCategory) {
-    categories.push(currentCategory);
-  }
+  closeSection();
+  attachBillSections(categories, billSections);
 
   return {
     type: 'budget',
@@ -816,6 +970,7 @@ export function getTagColor(tag: string): string {
     taxable: '#6366f1',  // indigo - investments
     bill: '#dc2626',     // red - fixed bills
     sub: '#f59e0b',      // amber - subscriptions
+    smoothed: '#427b58', // muted green - bills that are not due every month
     flex: '#8b5cf6',     // violet - discretionary
     default: '#6b7280'   // gray
   };

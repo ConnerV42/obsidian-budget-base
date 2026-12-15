@@ -1102,7 +1102,11 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   transition: background 0.15s ease, opacity 0.15s ease, border-color 0.15s ease;
 }
 
-.budget-item:last-child {
+.budget-item-group {
+  position: relative;
+}
+
+.budget-item-group:last-child > .budget-item:last-child {
   border-bottom: none;
 }
 
@@ -1205,7 +1209,7 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 }
 
 /* Shown only on row hover or focus, so rows without an account stay quiet. */
-.budget-item .budget-item-account-empty {
+.budget-item-list .budget-item button.budget-item-account-empty {
   opacity: 0;
   pointer-events: none;
   height: auto;
@@ -1222,7 +1226,7 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 }
 
 .budget-item.row-focused .budget-item-account-empty,
-.budget-item .budget-item-account-empty:focus-visible {
+.budget-item-list .budget-item button.budget-item-account-empty:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
@@ -1234,7 +1238,7 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   }
 }
 
-.budget-item .budget-item-account-empty:hover {
+.budget-item-list .budget-item button.budget-item-account-empty:hover {
   color: var(--text-normal);
 }
 
@@ -1285,6 +1289,243 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 .budget-account-suggest-option:hover {
   background: var(--background-modifier-hover);
   color: var(--text-normal);
+}
+
+/* Bills: an item whose amount is built from bills that are not due every month.
+   The button selectors are long on purpose: Obsidian pads every button on a
+   tablet (an open foldable too) with `.is-tablet button:not(.clickable-icon)`. */
+.budget-item-list .budget-item button.budget-bills-toggle,
+.budget-item-list .budget-item button.budget-item-amount-calculated,
+.budget-bill-sheet .budget-bill-table button.budget-bill-add-btn,
+.budget-bill-sheet .budget-bill-table button.budget-bill-remove-btn {
+  flex-shrink: 0;
+  height: auto;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+.budget-item-list .budget-item button.budget-bills-toggle {
+  position: relative;
+  display: inline-flex;
+  width: 14px;
+  min-width: 0;
+  padding: 0;
+  /* Slightly less than the row gap on both sides: a small indent, not a column. */
+  margin: 0 -2px;
+  color: var(--text-accent);
+}
+
+/* Larger tap target than the chevron itself. */
+.budget-item-list .budget-item button.budget-bills-toggle::after {
+  content: "";
+  position: absolute;
+  inset: -10px -8px;
+}
+
+.budget-bills-toggle svg {
+  transition: transform 0.15s ease;
+}
+
+.budget-bills-toggle.open svg {
+  transform: rotate(90deg);
+}
+
+/* Weak on purpose, so the mobile amount size still applies. */
+button.budget-item-amount-calculated {
+  font-size: inherit;
+}
+
+.budget-item-list .budget-item button.budget-item-amount-calculated {
+  padding: 2px 6px;
+  font-weight: 600;
+}
+
+.budget-item-list .budget-item button.budget-item-amount-calculated:hover {
+  background: var(--background-modifier-hover);
+}
+
+.budget-bill-sheet {
+  --budget-bill-font-size: 0.8125rem;
+  --budget-bill-cell-height: 30px;
+  margin: 6px 0 12px;
+  overflow: hidden;
+  border: 1px solid var(--background-modifier-border-hover, var(--background-modifier-border));
+  border-radius: 6px;
+  background: var(--background-secondary);
+}
+
+.budget-bill-sheet .budget-bill-hint {
+  margin: 0;
+  padding: 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-size: var(--budget-bill-font-size);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.budget-bill-table {
+  width: 100%;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: var(--budget-bill-font-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-bill-table th,
+.budget-bill-table td {
+  box-sizing: border-box;
+  height: var(--budget-bill-cell-height);
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-right: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: transparent;
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+  color: var(--text-normal);
+}
+
+.budget-bill-table th {
+  padding: 0 8px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.budget-bill-table .budget-bill-monthly,
+.budget-bill-table .budget-bill-remove {
+  border-right: 0;
+}
+
+.budget-bill-table tfoot td {
+  border-bottom: 0;
+  color: var(--text-muted);
+}
+
+.budget-bill-table tfoot .budget-bill-monthly {
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.budget-bill-table th.budget-bill-name { width: 32%; }
+.budget-bill-table th.budget-bill-amount { width: 19%; }
+.budget-bill-table th.budget-bill-every { width: 17%; }
+.budget-bill-table th.budget-bill-due { width: 12%; }
+.budget-bill-table th.budget-bill-monthly { width: 14%; }
+.budget-bill-table th.budget-bill-remove { width: 6%; padding: 0; }
+
+.budget-bill-table .budget-bill-amount,
+.budget-bill-table .budget-bill-monthly {
+  text-align: right;
+}
+
+.budget-bill-table td.budget-bill-monthly,
+.budget-bill-table tfoot td.budget-bill-amount,
+.budget-bill-table tfoot td.budget-bill-every {
+  padding: 0 8px;
+}
+
+.budget-bill-row:focus-within {
+  background: var(--background-modifier-hover);
+}
+
+@media (hover: hover) {
+  .budget-bill-row:hover {
+    background: var(--background-modifier-hover);
+  }
+}
+
+/* The cell is the field: no box until it has the focus. */
+.budget-bill-table input[type="text"].budget-bill-input,
+.budget-bill-table select.budget-bill-select {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: var(--budget-bill-cell-height);
+  margin: 0;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-family: inherit;
+  font-weight: inherit;
+  font-size: var(--budget-bill-font-size);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  color: var(--text-normal);
+}
+
+.budget-bill-table select.budget-bill-select {
+  cursor: pointer;
+}
+
+.budget-bill-table input[type="text"].budget-bill-amount-input {
+  text-align: right;
+}
+
+.budget-bill-table input[type="text"].budget-bill-input:focus,
+.budget-bill-table select.budget-bill-select:focus {
+  outline: none;
+  border-color: var(--text-accent);
+  box-shadow: none;
+  background: var(--background-primary);
+}
+
+.budget-bill-sheet .budget-bill-table button.budget-bill-add-btn {
+  padding: 4px 7px;
+  font-size: inherit;
+  color: var(--text-muted);
+}
+
+.budget-bill-sheet .budget-bill-table button.budget-bill-add-btn:hover:not(:disabled) {
+  color: var(--text-accent);
+}
+
+.budget-bill-sheet .budget-bill-table button.budget-bill-add-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.budget-bill-sheet .budget-bill-table button.budget-bill-remove-btn {
+  display: block;
+  width: 100%;
+  height: var(--budget-bill-cell-height);
+  padding: 0;
+  border-radius: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-faint);
+}
+
+.budget-bill-sheet .budget-bill-table button.budget-bill-remove-btn:hover {
+  color: var(--text-normal);
+}
+
+.budget-bill-sheet .budget-bill-table button.budget-bill-remove-btn.confirming {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+/* With a mouse the remove button shows on the hovered row only. */
+@media (hover: hover) and (pointer: fine) {
+  .budget-bill-sheet .budget-bill-row:not(:hover):not(:focus-within) button.budget-bill-remove-btn:not(.confirming) {
+    opacity: 0;
+  }
 }
 
 .budget-item-input {
@@ -1471,6 +1712,34 @@ input[type="text"].budget-item-account-input {
   padding: 12px 0;
 }
 
+.budget-item-list .budget-item-add-form button.budget-add-smoothed-btn {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  margin: 6px 0 8px;
+  padding: 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-secondary);
+  box-shadow: none;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  text-align: left;
+  white-space: normal;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.budget-item-list .budget-item-add-form button.budget-add-smoothed-btn strong {
+  font-weight: 600;
+  color: var(--text-accent);
+}
+
+.budget-item-list .budget-item-add-form button.budget-add-smoothed-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
 .budget-item-tag-select {
   padding: 4px 8px;
   font-size: 0.75rem;
@@ -1500,8 +1769,8 @@ input[type="text"].budget-item-account-input {
   border-color: var(--text-accent);
 }
 
-.budget-item-save,
-.budget-item-cancel {
+.budget-item-list .budget-item button.budget-item-save,
+.budget-item-list .budget-item button.budget-item-cancel {
   margin-left: 6px;
   padding: 4px 8px;
   font-size: 0.875rem;
@@ -1512,21 +1781,21 @@ input[type="text"].budget-item-account-input {
   transition: all 0.2s;
 }
 
-.budget-item-save {
+.budget-item-list .budget-item button.budget-item-save {
   background: #059669;
   color: white;
 }
 
-.budget-item-save:hover {
+.budget-item-list .budget-item button.budget-item-save:hover {
   background: #047857;
 }
 
-.budget-item-cancel {
+.budget-item-list .budget-item button.budget-item-cancel {
   background: transparent;
   color: var(--text-muted);
 }
 
-.budget-item-cancel:hover {
+.budget-item-list .budget-item button.budget-item-cancel:hover {
   background: #dc2626;
   color: white;
 }
@@ -1714,11 +1983,31 @@ input[type="text"].budget-item-account-input {
     padding: 2px;
   }
 
-  .budget-item .budget-item-account-empty {
+  .budget-item-list .budget-item button.budget-item-account-empty {
     padding: 2px 4px;
     font-size: 0.6875rem;
     white-space: nowrap;
   }
+
+  .budget-item-list .budget-item button.budget-bills-toggle {
+    margin: 0;
+  }
+
+  /* No room for the due month. It stays in the note. */
+  .budget-bill-table .budget-bill-due {
+    display: none;
+  }
+
+  .budget-bill-table th {
+    font-size: 0.5625rem;
+    letter-spacing: 0.04em;
+  }
+
+  .budget-bill-table th.budget-bill-name { width: 33%; }
+  .budget-bill-table th.budget-bill-amount { width: 22%; }
+  .budget-bill-table th.budget-bill-every { width: 20%; }
+  .budget-bill-table th.budget-bill-monthly { width: 18%; }
+  .budget-bill-table th.budget-bill-remove { width: 7%; padding: 0; }
 
   /* The column is too narrow to type in: while editing, the input grows to the
      left over the item name, and the suggestions hang from its right edge. */
@@ -1977,7 +2266,7 @@ input[type="text"].budget-item-account-input {
   }
 
   .budget-flow.mobile-layout .budget-item-account,
-  .budget-flow.mobile-layout .budget-item-account-empty {
+  .budget-flow.mobile-layout .budget-item button.budget-item-account-empty {
     font-size: clamp(
       var(--budget-amount-text-min),
       calc(0.88rem * var(--budget-mobile-scale)),
@@ -1993,7 +2282,7 @@ input[type="text"].budget-item-account-input {
     }
 
     .budget-flow.mobile-layout .budget-item-account,
-    .budget-flow.mobile-layout .budget-item-account-empty {
+    .budget-flow.mobile-layout .budget-item button.budget-item-account-empty {
       font-size: clamp(
         var(--budget-account-text-min),
         calc(0.7rem * var(--budget-mobile-scale)),
@@ -2067,6 +2356,21 @@ input[type="text"].budget-item-account-input {
       calc(0.92rem * var(--budget-mobile-scale)),
       var(--budget-amount-text-max)
     );
+  }
+
+  .budget-flow.mobile-layout .budget-item button.budget-item-amount-calculated {
+    padding: 2px 6px;
+  }
+
+  .budget-flow.mobile-layout .budget-bill-sheet {
+    --budget-bill-font-size: clamp(0.72rem, calc(0.875rem * var(--budget-mobile-scale)), 1.05rem);
+    --budget-bill-cell-height: max(calc(36px * var(--budget-mobile-scale)), 28px);
+  }
+
+  /* iOS zooms the page when a field with text under 16px gets the focus. */
+  .budget-flow.mobile-layout .budget-bill-table input[type="text"].budget-bill-input:focus,
+  .budget-flow.mobile-layout .budget-bill-table select.budget-bill-select:focus {
+    font-size: max(16px, var(--budget-bill-font-size));
   }
 
   .budget-flow.mobile-layout .budget-item-drag-handle {

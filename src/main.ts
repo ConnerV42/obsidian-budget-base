@@ -6,6 +6,7 @@ import { parseBudgetMarkdown, BudgetData, serializeBudgetMarkdown } from './pars
 import { cloneCompensationForNextMonth } from './compensation';
 import { BudgetFlowSettings, DEFAULT_SETTINGS, BudgetFlowSettingTab } from './settings';
 import { ItemSortOption, sortBudgetData } from './sorting';
+import { cloneBudgetItem } from './bills';
 import { StateUpdate } from './writeQueue';
 import {
   BudgetConflictState,
@@ -665,7 +666,7 @@ function cloneBudgetDataForMonth(source: BudgetData, month: string): BudgetData 
       : undefined,
     categories: source.categories.map((category) => ({
       ...category,
-      items: category.items.map((item) => ({ ...item }))
+      items: category.items.map(cloneBudgetItem)
     })),
     tagColors: source.tagColors
       ? { ...source.tagColors }
