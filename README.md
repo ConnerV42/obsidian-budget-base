@@ -236,7 +236,9 @@ Notes with `compensation.version` 1 or 2 (or no version) applied the tax percent
 - **Sort items** — Click a column header (Item, Account, Amount), or use the pane menu (`...`)
 - **Delete items** — Hover and click the × button
 - **Reorder items** — Drag by the ⋮⋮ handle
-- **Open chart on mobile** — Tap the mini pie icon on the right edge to switch between `List` and `Chart`
+- **Open chart on mobile** — Tap the ring button beside the amount left, at the top, to switch between the list and the chart
+- **See the chart by account** — Click **Account** above the chart. Click a line in either view to see its items
+- **Rename or recolor a tag** — Click the pencil or the color square on its line in the chart
 - **Open source note** — Open the dashboard pane menu (`...`) and choose **Open budget source note**
 - **Create next month** — Open the dashboard pane menu (`...`) and choose **Create next month budget**
 
@@ -267,9 +269,8 @@ Conflict state is persisted by file path, including your pending local snapshot.
 
 Access via Settings → BudgetBase:
 
-- **Currency** — Symbol, position, decimal places
-- **Default income** — Pre-fill when creating new budgets
-- **Pie chart** — Show/hide by default, size options
+- **Default gross** — Pre-fill when creating new budgets
+- **Mobile UI scale** — Text and row size on phones and tablets; a pinch in the dashboard changes it too
 - **Default categories** — Template for new budget files
 
 ## Commands

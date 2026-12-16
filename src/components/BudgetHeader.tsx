@@ -1,4 +1,5 @@
 import { h } from 'preact';
+import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CompensationComputation } from '../compensation';
 import type { CompensationData } from '../parser';
@@ -14,6 +15,10 @@ interface BudgetHeaderProps {
   isCompensationVirtual: boolean;
   onCompensationChange: (update: (prev: CompensationData) => CompensationData) => void;
   onPaycheckDateUpdate: (paycheckDate: string | undefined) => void;
+  /** Also show what is left beside the date, in the row that stays on screen. */
+  compact?: boolean;
+  /** Control at the end of the date row. */
+  action?: ComponentChildren;
 }
 
 type EditableCompensationField = 'gross' | 'taxPercentBps' | 'retirementPercentBps' | 'benefits' | 'reimbursement';
@@ -92,7 +97,9 @@ export function BudgetHeader({
   compensationComputation,
   isCompensationVirtual,
   onCompensationChange,
-  onPaycheckDateUpdate
+  onPaycheckDateUpdate,
+  compact = false,
+  action
 }: BudgetHeaderProps) {
   const [isEditingBudgetDate, setIsEditingBudgetDate] = useState(false);
   const [budgetDateValue, setBudgetDateValue] = useState(paycheckDate || '');
@@ -376,6 +383,9 @@ export function BudgetHeader({
     );
   };
 
+  // Whole dollars, so a few cents over does not read as "$0 over".
+  const left = Math.round(unallocated);
+
   return (
     <div className="budget-header">
       <div className="budget-header-top">
@@ -412,7 +422,15 @@ export function BudgetHeader({
             </h1>
           )}
         </div>
+        {compact && (
+          <span className={`budget-header-left ${left < 0 ? 'negative' : ''}`}>
+            <strong>{formatCurrencyRead(Math.abs(left))}</strong> {left < 0 ? 'over' : 'left'}
+          </span>
+        )}
+        {action}
       </div>
+
+      <div className="budget-header-body">
 
       {isCompensationVirtual && (
         <div className="budget-header-comp-notice">
@@ -582,6 +600,7 @@ export function BudgetHeader({
             style={{ width: `${Math.min(percentAllocated - 100, 100)}%` }}
           />
         )}
+      </div>
       </div>
     </div>
   );

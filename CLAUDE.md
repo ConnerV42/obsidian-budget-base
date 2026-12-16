@@ -28,6 +28,7 @@ Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `
 | `src/views/BudgetDashboardView.ts`, `budgetDashboardPaneMenu.ts` | `FileView` host rendering into `.budgetbase-dashboard-root`; pane menu (`...`): sort, open source note, next month. |
 | `src/components/BudgetView.tsx` | Root UI: header, item list, chart, splitter, mobile list/chart toggle, pinch scale, conflict banner. |
 | `src/components/BudgetHeader.tsx` | Date title and the compensation equation with inline edit slots. |
+| `src/chartGroups.ts` | Groups items by tag or account for the chart; fixed account colors (`--budget-account-N` in `styles.css`). |
 | `src/sorting.ts` | Item sort options, `detectItemSort` (which sort the list is in now), `sortBudgetData`. |
 | `src/components/BillSheet.tsx` | The bill table that opens under an item row. |
 | `src/components/ItemList.tsx`, `AllocationPieChart.tsx` | Items (column header sort, inline edit, account suggestions, drag reorder, add, delete) and the donut chart. |
@@ -91,7 +92,7 @@ compensation:
 - `updateBudgetFile` applies the updater to the queue, re-renders, then flushes. Each flush serializes the latest snapshot and re-reads the file. If disk content differs from both the last base and the new output, the write aborts and a conflict latches.
 - A conflict pauses writes, keeps local edits, and persists in plugin data (`conflictsByFilePath`) across reloads. Banner actions: Use Remote, Retry Local (writes only if disk still equals the conflict checkpoint), Open Diff.
 - Change detection is a string compare, so serialization must be byte-deterministic.
-- Mobile layout = `matchMedia('(max-width: 768px), (pointer: coarse)')`. An edge icon toggles List/Chart. Pinch sets `mobileUiScale`; dragging the icon sets `mobileEdgeIconY`. Both live in plugin settings, not in the note.
+- Mobile layout = `matchMedia('(max-width: 768px), (pointer: coarse)')`. The date row holds the amount left and the chart button, and stays at the top while the view scrolls (`.budget-header` is `display: contents` there). The equation is the same at every width and scrolls sideways. Pinch sets `mobileUiScale`, which lives in plugin settings, not in the note.
 - The item list keeps the `Item | Account | Amount` columns and header at every width; there is no stacked layout. `.budget-item-list` is a size container (`budget-items`). At 520px or less the columns tighten and the bill table hides `Due`. At 440px or less the tag is a color dot after the name, and the drag handle and delete button take room only in the selected row (`row-focused`) or the dragged row.
 - Obsidian marks an open foldable or a tablet `is-tablet` and pads its buttons with `.is-tablet button:not(.clickable-icon)` (specificity 0,2,1). A new button needs a stronger selector. Test with the body classes `is-mobile is-tablet is-ios` and `is-mobile is-phone is-ios`.
 - The phone gets the plugin through Obsidian Sync of the vault plugin folder. The CLI cannot reach the phone.

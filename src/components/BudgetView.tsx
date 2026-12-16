@@ -1,5 +1,5 @@
 import { h } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
   BudgetData,
   BudgetItem,
@@ -13,6 +13,7 @@ import { BudgetBill, hasBills, setItemBills } from '../bills';
 import { BudgetHeader } from './BudgetHeader';
 import { ItemList } from './ItemList';
 import { AllocationPieChart } from './AllocationPieChart';
+import type { ChartGroupBy } from '../chartGroups';
 import { normalizeTag, normalizeTagColorMap } from '../tagUtils';
 import { BudgetConflictState, ConflictResolutionStrategy } from '../services/budgetPersistence';
 import {
@@ -32,8 +33,6 @@ interface BudgetViewProps {
   onUpdate: (update: BudgetData | ((prev: BudgetData) => BudgetData)) => void;
   mobileUiScale: number;
   onMobileUiScaleChange: (scale: number) => void;
-  mobileEdgeIconY?: number;
-  onMobileEdgeIconYChange?: (y: number) => void;
   conflictState?: BudgetConflictState | null;
   onResolveConflict?: (strategy: ConflictResolutionStrategy) => Promise<void> | void;
 }
@@ -51,10 +50,6 @@ const CHART_WIDTH_OFFSET = 8;
 const SPLITTER_STEP = 0.01;
 const SPLITTER_STEP_LARGE = 0.03;
 const MOBILE_SCALE_EPSILON = 0.005;
-const DEFAULT_MOBILE_EDGE_ICON_Y_RATIO = 0.56;
-const MOBILE_EDGE_ICON_TOP_GUTTER = 86;
-const MOBILE_EDGE_ICON_BOTTOM_GUTTER = 116;
-const MOBILE_EDGE_ICON_TAP_SLOP = 8;
 const YEAR_MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const YEAR_MONTH_DAY_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
@@ -187,35 +182,11 @@ const clampChartSize = (size?: number): number => {
   return Math.max(MIN_CHART_SIZE, Math.min(MAX_CHART_SIZE, Math.round(parsed)));
 };
 
-const getViewportHeight = (): number => {
-  if (typeof window === 'undefined') return 720;
-  const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
-  if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) return 720;
-  return viewportHeight;
-};
-
-const clampMobileEdgeIconY = (y: number, viewportHeight: number, mobileScale: number): number => {
-  const minTop = Math.max(44, MOBILE_EDGE_ICON_TOP_GUTTER * mobileScale);
-  const bottomPadding = Math.max(80, MOBILE_EDGE_ICON_BOTTOM_GUTTER * mobileScale);
-  const maxTop = Math.max(minTop, viewportHeight - bottomPadding);
-  return Math.max(minTop, Math.min(maxTop, y));
-};
-
-const resolveMobileEdgeIconY = (storedY: number | undefined, mobileScale: number): number => {
-  const viewportHeight = getViewportHeight();
-  const parsed = Number(storedY);
-  const fallback = viewportHeight * DEFAULT_MOBILE_EDGE_ICON_Y_RATIO;
-  const next = Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-  return clampMobileEdgeIconY(next, viewportHeight, mobileScale);
-};
-
 export function BudgetView({
   data,
   onUpdate,
   mobileUiScale,
   onMobileUiScaleChange,
-  mobileEdgeIconY: initialMobileEdgeIconY,
-  onMobileEdgeIconYChange = () => {},
   conflictState = null,
   onResolveConflict
 }: BudgetViewProps) {
@@ -226,40 +197,21 @@ export function BudgetView({
     }
     return window.matchMedia(MOBILE_LAYOUT_QUERY).matches;
   });
+  // Held here because the phone layout unmounts the chart while the list shows.
+  const [chartGroupBy, setChartGroupBy] = useState<ChartGroupBy>('tag');
   const [splitRatio, setSplitRatio] = useState<number>(() => clampSplitRatio(data.layout?.splitRatio));
   const [isDraggingSplitter, setIsDraggingSplitter] = useState(false);
   const [chartPaneWidth, setChartPaneWidth] = useState(0);
   const [isInspectOpen, setIsInspectOpen] = useState(false);
   const [activeConflictAction, setActiveConflictAction] = useState<ConflictResolutionStrategy | null>(null);
   const [mobileScale, setMobileScale] = useState(() => normalizeMobileUiScale(mobileUiScale));
-  const [mobileEdgeIconY, setMobileEdgeIconY] = useState(() =>
-    resolveMobileEdgeIconY(initialMobileEdgeIconY, normalizeMobileUiScale(mobileUiScale))
-  );
-  const [isDraggingMobileEdgeIcon, setIsDraggingMobileEdgeIcon] = useState(false);
 
   const flowBodyRef = useRef<HTMLDivElement>(null);
   const chartPaneRef = useRef<HTMLDivElement>(null);
   const splitRatioRef = useRef(splitRatio);
   const mobileScaleRef = useRef(mobileScale);
   const persistedMobileScaleRef = useRef(normalizeMobileUiScale(mobileUiScale));
-  const mobileEdgeIconYRef = useRef(mobileEdgeIconY);
-  const persistedMobileEdgeIconYRef = useRef(
-    resolveMobileEdgeIconY(initialMobileEdgeIconY, normalizeMobileUiScale(mobileUiScale))
-  );
-  const suppressMobileEdgeIconClickRef = useRef(false);
-  const mobileEdgeIconDragRef = useRef<{
-    active: boolean;
-    pointerId: number | null;
-    startPointerY: number;
-    startIconY: number;
-    moved: boolean;
-  }>({
-    active: false,
-    pointerId: null,
-    startPointerY: 0,
-    startIconY: 0,
-    moved: false
-  });
+  const listScrollTopRef = useRef(0);
   const pinchStateRef = useRef<{ active: boolean; startDistance: number; startScale: number }>({
     active: false,
     startDistance: 0,
@@ -285,7 +237,7 @@ export function BudgetView({
 
   const chartSize = clampChartSize(chartPaneWidth > 0 ? chartPaneWidth - CHART_WIDTH_OFFSET : undefined);
   const allocatedPercent = totals.income > 0 ? (totals.totalAllocated / totals.income) * 100 : 0;
-  const mobileEdgeIconProgress = Math.max(0, Math.min(allocatedPercent, 100));
+  const chartToggleProgress = Math.max(0, Math.min(allocatedPercent, 100));
 
   const handleCompensationChange = (update: (prev: CompensationData) => CompensationData) => {
     onUpdate((prev) => {
@@ -423,43 +375,12 @@ export function BudgetView({
     mobileScaleRef.current = mobileScale;
   }, [mobileScale]);
 
-  useEffect(() => {
-    mobileEdgeIconYRef.current = mobileEdgeIconY;
-  }, [mobileEdgeIconY]);
-
-  useEffect(() => {
-    const resolved = resolveMobileEdgeIconY(initialMobileEdgeIconY, mobileScaleRef.current);
-    persistedMobileEdgeIconYRef.current = resolved;
-    setMobileEdgeIconY(resolved);
-  }, [initialMobileEdgeIconY]);
-
-  useEffect(() => {
+  // The chart opens at its top, and the list comes back where it was.
+  useLayoutEffect(() => {
     if (!isMobileLayout) return;
-    const viewportHeight = getViewportHeight();
-    setMobileEdgeIconY(prev => clampMobileEdgeIconY(prev, viewportHeight, mobileScale));
-  }, [isMobileLayout, mobileScale]);
-
-  useEffect(() => {
-    if (!isMobileLayout || typeof window === 'undefined') return;
-
-    const clampIconPosition = () => {
-      const viewportHeight = getViewportHeight();
-      setMobileEdgeIconY(prev => clampMobileEdgeIconY(prev, viewportHeight, mobileScaleRef.current));
-    };
-
-    window.addEventListener('resize', clampIconPosition);
-    const visualViewport = window.visualViewport;
-    if (visualViewport) {
-      visualViewport.addEventListener('resize', clampIconPosition);
-    }
-
-    return () => {
-      window.removeEventListener('resize', clampIconPosition);
-      if (visualViewport) {
-        visualViewport.removeEventListener('resize', clampIconPosition);
-      }
-    };
-  }, [isMobileLayout]);
+    const scroller = getScroller();
+    if (scroller) scroller.scrollTop = mobilePanel === 'chart' ? 0 : listScrollTopRef.current;
+  }, [mobilePanel]);
 
   useEffect(() => {
     if (!isDraggingSplitter) return;
@@ -520,18 +441,6 @@ export function BudgetView({
     if (isMobileLayout) return;
     if (!pinchStateRef.current.active) return;
     commitMobileScale();
-  }, [isMobileLayout]);
-
-  useEffect(() => {
-    if (isMobileLayout) return;
-    mobileEdgeIconDragRef.current = {
-      active: false,
-      pointerId: null,
-      startPointerY: 0,
-      startIconY: mobileEdgeIconYRef.current,
-      moved: false
-    };
-    setIsDraggingMobileEdgeIcon(false);
   }, [isMobileLayout]);
 
   // When updating, we store everything in a single "Items" category
@@ -646,97 +555,11 @@ export function BudgetView({
     });
   };
 
+  const getScroller = () => flowBodyRef.current?.closest('.budgetbase-dashboard-content');
+
   const handleMobilePanelToggle = () => {
+    if (mobilePanel === 'list') listScrollTopRef.current = getScroller()?.scrollTop ?? 0;
     setMobilePanel(prev => (prev === 'list' ? 'chart' : 'list'));
-  };
-
-  const persistMobileEdgeIconY = (value: number) => {
-    const normalized = Math.round(value);
-    if (!Number.isFinite(normalized) || normalized <= 0) return;
-    if (Math.abs(normalized - persistedMobileEdgeIconYRef.current) < 1) return;
-    persistedMobileEdgeIconYRef.current = normalized;
-    onMobileEdgeIconYChange(normalized);
-  };
-
-  const handleMobileEdgeIconClick = () => {
-    if (suppressMobileEdgeIconClickRef.current) {
-      suppressMobileEdgeIconClickRef.current = false;
-      return;
-    }
-    handleMobilePanelToggle();
-  };
-
-  const handleMobileEdgeIconPointerDown = (event: h.JSX.TargetedPointerEvent<HTMLButtonElement>) => {
-    if (!isMobileLayout) return;
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-
-    mobileEdgeIconDragRef.current = {
-      active: true,
-      pointerId: event.pointerId,
-      startPointerY: event.clientY,
-      startIconY: mobileEdgeIconYRef.current,
-      moved: false
-    };
-    setIsDraggingMobileEdgeIcon(true);
-    event.currentTarget.setPointerCapture(event.pointerId);
-    event.preventDefault();
-  };
-
-  const handleMobileEdgeIconPointerMove = (event: h.JSX.TargetedPointerEvent<HTMLButtonElement>) => {
-    const dragState = mobileEdgeIconDragRef.current;
-    if (!dragState.active || dragState.pointerId !== event.pointerId) return;
-
-    const deltaY = event.clientY - dragState.startPointerY;
-    if (Math.abs(deltaY) > MOBILE_EDGE_ICON_TAP_SLOP) {
-      dragState.moved = true;
-    }
-
-    const viewportHeight = getViewportHeight();
-    const nextY = clampMobileEdgeIconY(
-      dragState.startIconY + deltaY,
-      viewportHeight,
-      mobileScaleRef.current
-    );
-    setMobileEdgeIconY(nextY);
-  };
-
-  const finalizeMobileEdgeIconPointer = (pointerId: number) => {
-    const dragState = mobileEdgeIconDragRef.current;
-    if (!dragState.active || dragState.pointerId !== pointerId) return;
-
-    mobileEdgeIconDragRef.current = {
-      active: false,
-      pointerId: null,
-      startPointerY: 0,
-      startIconY: mobileEdgeIconYRef.current,
-      moved: false
-    };
-
-    if (dragState.moved) {
-      suppressMobileEdgeIconClickRef.current = true;
-      if (typeof window !== 'undefined') {
-        window.setTimeout(() => {
-          suppressMobileEdgeIconClickRef.current = false;
-        }, 0);
-      }
-      persistMobileEdgeIconY(mobileEdgeIconYRef.current);
-    }
-
-    setIsDraggingMobileEdgeIcon(false);
-  };
-
-  const handleMobileEdgeIconPointerUp = (event: h.JSX.TargetedPointerEvent<HTMLButtonElement>) => {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    finalizeMobileEdgeIconPointer(event.pointerId);
-  };
-
-  const handleMobileEdgeIconPointerCancel = (event: h.JSX.TargetedPointerEvent<HTMLButtonElement>) => {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    finalizeMobileEdgeIconPointer(event.pointerId);
   };
 
   const handleTagColorChange = (tag: string, color: string) => {
@@ -852,12 +675,6 @@ export function BudgetView({
   const mobileScaleStyle = isMobileLayout
     ? ({ '--budget-mobile-scale': String(mobileScale) } as h.JSX.CSSProperties)
     : undefined;
-  const mobileEdgeIconStyle = isMobileLayout
-    ? ({
-      top: `${Math.round(mobileEdgeIconY)}px`,
-      '--budget-mobile-edge-progress': `${mobileEdgeIconProgress}%`
-    } as h.JSX.CSSProperties)
-    : undefined;
   const conflictDetectedAt = conflictState
     ? new Date(conflictState.detectedAt).toLocaleString()
     : '';
@@ -933,25 +750,21 @@ export function BudgetView({
         isCompensationVirtual={!hasPersistedCompensation}
         onCompensationChange={handleCompensationChange}
         onPaycheckDateUpdate={handlePaycheckDateUpdate}
+        compact={isMobileLayout}
+        action={isMobileLayout && (
+          <button
+            type="button"
+            className={`budget-chart-toggle ${mobilePanel === 'chart' ? 'chart-open' : ''}`}
+            aria-label={mobilePanel === 'list' ? 'Show chart' : 'Show list'}
+            style={{ '--budget-chart-toggle-progress': `${chartToggleProgress}%` } as h.JSX.CSSProperties}
+            onClick={handleMobilePanelToggle}
+          >
+            <span className="budget-chart-toggle-ring" aria-hidden="true">
+              <span className="budget-chart-toggle-hole" />
+            </span>
+          </button>
+        )}
       />
-
-      {isMobileLayout && (
-        <button
-          type="button"
-          className={`budget-mobile-edge-icon ${mobilePanel === 'chart' ? 'chart-open' : ''} ${isDraggingMobileEdgeIcon ? 'dragging' : ''}`}
-          aria-label={mobilePanel === 'list' ? 'Open chart panel' : 'Return to list panel'}
-          style={mobileEdgeIconStyle}
-          onClick={handleMobileEdgeIconClick}
-          onPointerDown={handleMobileEdgeIconPointerDown}
-          onPointerMove={handleMobileEdgeIconPointerMove}
-          onPointerUp={handleMobileEdgeIconPointerUp}
-          onPointerCancel={handleMobileEdgeIconPointerCancel}
-        >
-          <span className="budget-mobile-edge-icon-ring" aria-hidden="true">
-            <span className="budget-mobile-edge-icon-hole" />
-          </span>
-        </button>
-      )}
 
       <div
         ref={flowBodyRef}
@@ -998,6 +811,8 @@ export function BudgetView({
                 totals={totals}
                 tagColors={normalizedTagColors}
                 chartSize={chartSize}
+                groupBy={chartGroupBy}
+                onGroupByChange={setChartGroupBy}
                 onTagColorChange={handleTagColorChange}
                 onTagRename={handleTagRename}
                 onTagDelete={handleTagDelete}

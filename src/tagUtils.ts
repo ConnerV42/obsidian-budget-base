@@ -23,3 +23,22 @@ export function normalizeTagColorMap(
 
   return normalized;
 }
+
+/**
+ * Class for a color that is hard to tell from the background: near black on a
+ * dark theme, near white on a light one. styles.css gives it an outline.
+ */
+export function getFaintColorClass(color: string): string {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color.trim());
+  if (!match) return '';
+
+  const [r, g, b] = match.slice(1).map((hex) => {
+    const channel = parseInt(hex, 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+  if (luminance < 0.02) return 'budget-color-near-black';
+  if (luminance > 0.85) return 'budget-color-near-white';
+  return '';
+}

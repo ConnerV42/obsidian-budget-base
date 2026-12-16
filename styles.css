@@ -818,68 +818,37 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   color: var(--text-normal);
 }
 
-.budget-mobile-edge-icon {
-  position: fixed;
-  top: 50%;
-  right: env(safe-area-inset-right, 0px);
-  transform: translateY(-50%);
-  width: 24px;
-  height: 30px;
-  border: 1px solid var(--background-modifier-border);
-  border-right: none;
-  border-radius: 999px 0 0 999px;
-  background: var(--background-secondary);
-  cursor: grab;
-  z-index: 20;
-  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.2);
-  padding: 0;
-  display: grid;
-  place-items: center;
+/* Outline for a color that blends into the background (see getFaintColorClass) */
+.theme-dark .budget-color-near-black,
+.theme-light .budget-color-near-white {
+  box-shadow: inset 0 0 0 1px var(--text-faint);
+  stroke: var(--text-faint);
+  stroke-width: 1px;
 }
 
-.budget-mobile-edge-icon:hover {
-  filter: brightness(1.05);
+/* Chart colors for accounts: one tested set for each theme */
+.budget-flow {
+  --budget-account-1: #257de0;
+  --budget-account-2: #f47230;
+  --budget-account-3: #00b894;
+  --budget-account-4: #f2a600;
+  --budget-account-5: #ee7fac;
+  --budget-account-6: #008a17;
+  --budget-account-7: #6a4ce2;
+  --budget-account-8: #ec4647;
+  --budget-account-none: #9a9a9a;
 }
 
-.budget-mobile-edge-icon.dragging {
-  cursor: grabbing;
-  transition: none;
-}
-
-.budget-mobile-edge-icon.chart-open {
-  border-color: color-mix(in srgb, var(--interactive-accent) 65%, var(--background-modifier-border));
-}
-
-.budget-mobile-edge-icon-ring {
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
-  background: conic-gradient(
-    #10b981 var(--budget-mobile-edge-progress, 0%),
-    var(--background-modifier-border) var(--budget-mobile-edge-progress, 0%)
-  );
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.budget-mobile-edge-icon.chart-open .budget-mobile-edge-icon-ring {
-  background: conic-gradient(
-    var(--interactive-accent) var(--budget-mobile-edge-progress, 0%),
-    var(--background-modifier-border) var(--budget-mobile-edge-progress, 0%)
-  );
-}
-
-.budget-mobile-edge-icon-hole {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--background-primary);
-}
-
-.budget-mobile-edge-icon:focus-visible {
-  outline: 2px solid var(--interactive-accent);
-  outline-offset: 2px;
+.theme-dark .budget-flow {
+  --budget-account-1: #338ced;
+  --budget-account-2: #e76624;
+  --budget-account-3: #00a888;
+  --budget-account-4: #d28e05;
+  --budget-account-5: #e24d8b;
+  --budget-account-6: #0aac23;
+  --budget-account-7: #9887ef;
+  --budget-account-8: #eb6263;
+  --budget-account-none: #8a8a8a;
 }
 
 /* Pie Chart */
@@ -893,6 +862,43 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   align-items: center;
   gap: 16px;
   width: 100%;
+}
+
+.budget-chart-group-by {
+  display: flex;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+}
+
+/* The long selectors beat the padding Obsidian gives every button on a tablet. */
+.budget-pie-container .budget-chart-group-by button.budget-chart-group-by-btn {
+  height: auto;
+  min-width: 84px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.budget-pie-container .budget-chart-group-by button.budget-chart-group-by-btn[aria-pressed="true"] {
+  background: var(--background-modifier-border-hover, var(--background-modifier-border));
+  color: var(--text-normal);
+}
+
+.budget-pie-container button:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+/* Account slices can land in any order, so a gap keeps neighbors apart. */
+.budget-pie-container.by-account path.budget-donut-segment {
+  stroke: var(--background-primary);
+  stroke-width: 2px;
 }
 
 .budget-donut-wrap {
@@ -977,13 +983,61 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   gap: 8px;
   padding: 4px 8px;
   border-radius: 4px;
-  cursor: pointer;
   transition: background 0.2s, opacity 0.2s;
 }
 
 .budget-pie-legend-item:hover,
-.budget-pie-legend-item.active {
+.budget-pie-legend-group.open .budget-pie-legend-item {
   background: var(--background-secondary);
+}
+
+.budget-pie-legend-item button.budget-pie-legend-toggle {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  height: auto;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.budget-pie-legend-group.open .budget-pie-legend-name,
+.budget-pie-legend-group.open .budget-pie-legend-value {
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.budget-pie-legend-rows {
+  /* In line with the name and the amount above. */
+  padding: 2px calc(16px + 2.2rem) 8px 28px;
+}
+
+.by-tag .budget-pie-legend-rows {
+  padding-right: calc(24px + 2.2rem + 52px);
+}
+
+.budget-pie-legend-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.budget-pie-legend-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .budget-pie-legend-dot {
@@ -995,18 +1049,23 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 
 .budget-pie-legend-name {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.875rem;
   color: var(--text-normal);
 }
 
 .budget-pie-legend-value {
   font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
   font-weight: 500;
   color: var(--text-muted);
 }
 
 .budget-pie-legend-percent {
-  min-width: 3ch;
+  width: 2.2rem;
   text-align: right;
   font-size: 0.8rem;
   color: var(--text-muted);
@@ -1641,11 +1700,6 @@ input[type="text"].budget-item-account-input {
   max-width: 10ch;
 }
 
-/* Dark theme adjustments */
-.theme-dark .budget-pie-legend-item.active {
-  background: var(--background-modifier-hover);
-}
-
 /* Add/Delete Item Styles */
 .budget-item-delete {
   opacity: 0;
@@ -1924,29 +1978,51 @@ input[type="text"].budget-item-account-input {
   color: var(--text-normal);
 }
 
-.budget-pie-legend-name.clickable {
-  cursor: pointer;
+/* Rename and delete: on the line under the pointer, and on the open line. */
+.budget-tag-actions {
+  display: flex;
+  flex-shrink: 0;
+  width: 52px;
 }
 
-.budget-tag-delete-btn {
-  opacity: 0;
-  padding: 2px 6px;
-  font-size: 0.875rem;
-  border: none;
+.budget-pie-legend-item button.budget-tag-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
   border-radius: 4px;
   background: transparent;
+  box-shadow: none;
+  font-size: 0.95rem;
   color: var(--text-muted);
   cursor: pointer;
-  transition: opacity 0.2s;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.budget-pie-legend-item:hover .budget-tag-delete-btn {
+.budget-pie-legend-item:focus-within button.budget-tag-action-btn,
+.budget-pie-legend-group.open button.budget-tag-action-btn {
   opacity: 1;
+  pointer-events: auto;
 }
 
-.budget-tag-delete-btn:hover {
-  color: #dc2626;
-  background: var(--background-modifier-hover);
+@media (hover: hover) {
+  .budget-pie-legend-item:hover button.budget-tag-action-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .budget-pie-legend-item button.budget-tag-action-btn:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+  }
+
+  .budget-pie-legend-item button.budget-tag-delete-btn:hover {
+    color: #dc2626;
+  }
 }
 
 /* Narrow list pane on desktop: no room for columns, so the account moves under the name.
@@ -2076,6 +2152,12 @@ input[type="text"].budget-item-account-input {
 
 /* Final mobile override pass (placed last to win cascade against base rules) */
 @media (max-width: 768px), (pointer: coarse) {
+  /* Obsidian pads this element. The date row can only stick below that padding,
+     and rows would show above it. */
+  .workspace-leaf-content .view-content.budgetbase-dashboard-content {
+    padding-top: 0;
+  }
+
   .budgetbase-dashboard-root {
     --budget-mobile-outer-gutter: 2px;
     padding: 8px var(--budget-mobile-outer-gutter);
@@ -2124,21 +2206,121 @@ input[type="text"].budget-item-account-input {
   }
 
   .budget-flow.mobile-layout .budget-header {
-    border-radius: calc(10px * var(--budget-mobile-scale));
-    padding: calc(9px * var(--budget-mobile-scale)) calc(11px * var(--budget-mobile-scale));
-    margin-bottom: calc(6px * var(--budget-mobile-scale));
+    --budget-header-radius: calc(10px * var(--budget-mobile-scale));
+    --budget-header-pad-x: calc(11px * var(--budget-mobile-scale));
+    /* No box of its own, so the date row can stay at the top of the whole view
+       and not only of the header. The two rows below draw the card. */
+    display: contents;
   }
 
   .budget-flow.mobile-layout .budget-header-top {
-    flex-direction: column;
-    align-items: stretch;
-    gap: calc(6px * var(--budget-mobile-scale));
+    position: sticky;
+    top: 0;
+    z-index: 25;
+    isolation: isolate;
+    flex-direction: row;
+    align-items: center;
+    gap: calc(12px * var(--budget-mobile-scale));
+    padding: calc(6px * var(--budget-mobile-scale)) var(--budget-header-pad-x);
+    /* Hides the rows behind the round top corners. The bottom corners stay clear:
+       at rest the card below shows through them, so the two look like one. */
+    background: linear-gradient(var(--background-primary) 50%, transparent 50%);
+  }
+
+  .budget-flow.mobile-layout .budget-header-top::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: var(--budget-header-radius);
+    background: var(--background-secondary);
+  }
+
+  .budget-flow.mobile-layout .budget-header-body {
+    margin: calc(-1 * var(--budget-header-radius)) 0 calc(6px * var(--budget-mobile-scale));
+    padding: var(--budget-header-radius) var(--budget-header-pad-x) calc(9px * var(--budget-mobile-scale));
+    border-radius: 0 0 var(--budget-header-radius) var(--budget-header-radius);
+    background: var(--background-secondary);
+  }
+
+  .budget-flow.mobile-layout .budget-header-title {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .budget-header-left {
+    flex-shrink: 0;
+    color: var(--color-green, #059669);
+    font-size: max(calc(0.9rem * var(--budget-mobile-scale)), 0.76rem);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .budget-header-left strong {
+    font-size: 1.22em;
+    font-weight: 650;
+  }
+
+  .budget-header-left.negative {
+    color: var(--color-red, #dc2626);
+  }
+
+  .budget-flow.mobile-layout button.budget-chart-toggle {
+    position: relative;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    width: max(calc(34px * var(--budget-mobile-scale)), 30px);
+    height: max(calc(30px * var(--budget-mobile-scale)), 28px);
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: var(--background-modifier-border);
+    box-shadow: none;
+  }
+
+  /* A finger-sized tap area around the small button. */
+  .budget-flow.mobile-layout button.budget-chart-toggle::after {
+    content: "";
+    position: absolute;
+    inset: -7px calc(-1 * var(--budget-header-pad-x)) -7px -6px;
+  }
+
+  .budget-flow.mobile-layout button.budget-chart-toggle.chart-open {
+    box-shadow: inset 0 0 0 1.5px var(--interactive-accent);
+  }
+
+  .budget-flow.mobile-layout button.budget-chart-toggle:focus-visible {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: 2px;
+  }
+
+  .budget-chart-toggle-ring {
+    display: grid;
+    place-items: center;
+    width: max(calc(16px * var(--budget-mobile-scale)), 14px);
+    height: max(calc(16px * var(--budget-mobile-scale)), 14px);
+    border-radius: 50%;
+    background: conic-gradient(
+      #10b981 var(--budget-chart-toggle-progress, 0%),
+      var(--text-faint) var(--budget-chart-toggle-progress, 0%)
+    );
+  }
+
+  .budget-chart-toggle-hole {
+    width: 45%;
+    height: 45%;
+    border-radius: 50%;
+    background: var(--background-modifier-border);
   }
 
   .budget-flow.mobile-layout .budget-header-title h1 {
     font-size: max(calc(0.96rem * var(--budget-mobile-scale)), 0.8rem);
     line-height: 1.15;
-    margin: 0 0 calc(6px * var(--budget-mobile-scale)) 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .budget-flow.mobile-layout .budget-header-comp-notice,
@@ -2208,22 +2390,6 @@ input[type="text"].budget-item-account-input {
   .budget-flow.mobile-layout .budget-header-bar {
     height: calc(4px * var(--budget-mobile-scale));
     border-radius: 3px;
-  }
-
-  .budget-flow.mobile-layout .budget-mobile-edge-icon {
-    width: max(calc(24px * var(--budget-mobile-scale)), 20px);
-    height: max(calc(30px * var(--budget-mobile-scale)), 24px);
-    transform: translateY(-50%);
-  }
-
-  .budget-flow.mobile-layout .budget-mobile-edge-icon-ring {
-    width: max(calc(15px * var(--budget-mobile-scale)), 12px);
-    height: max(calc(15px * var(--budget-mobile-scale)), 12px);
-  }
-
-  .budget-flow.mobile-layout .budget-mobile-edge-icon-hole {
-    width: max(calc(7px * var(--budget-mobile-scale)), 6px);
-    height: max(calc(7px * var(--budget-mobile-scale)), 6px);
   }
 
   .budget-flow.mobile-layout .budget-item-list {
@@ -2438,12 +2604,5 @@ input[type="text"].budget-item-account-input {
     content: "";
     display: block;
     height: var(--budget-mobile-bottom-offset);
-  }
-}
-
-@media (max-width: 420px) {
-  .budget-flow.mobile-layout .budget-mobile-edge-icon {
-    width: max(calc(23px * var(--budget-mobile-scale)), 20px);
-    height: max(calc(28px * var(--budget-mobile-scale)), 24px);
   }
 }

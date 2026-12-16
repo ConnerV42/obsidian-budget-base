@@ -5,6 +5,7 @@ import { ItemSortOption, detectItemSort } from '../sorting';
 import { BudgetBill, hasBills } from '../bills';
 import { BillSheet } from './BillSheet';
 import { normalizeTag } from './tagSelection';
+import { getFaintColorClass } from '../tagUtils';
 import { EditCommitGuard } from './editCommitGuard';
 import { AccountSuggestInput, collectAccountOptions } from './AccountSuggest';
 
@@ -579,7 +580,7 @@ export function ItemList({
       if (field === 'tag') {
         const bgColor = getColor(item.tag);
         return (
-          <span className="budget-item-tag" title={item.tag} style={{ backgroundColor: bgColor, color: getContrastTextColor(bgColor) }}>
+          <span className={`budget-item-tag ${getFaintColorClass(bgColor)}`} title={item.tag} style={{ backgroundColor: bgColor, color: getContrastTextColor(bgColor) }}>
             {item.tag}
           </span>
         );
@@ -620,7 +621,7 @@ export function ItemList({
       const bgColor = getColor(item.tag);
       return (
         <span 
-          className="budget-item-tag clickable"
+          className={`budget-item-tag clickable ${getFaintColorClass(bgColor)}`}
           title={item.tag}
           style={{ backgroundColor: bgColor, color: getContrastTextColor(bgColor) }}
           onClick={(e) => { e.stopPropagation(); startEditing(index, 'tag', item.tag); }}

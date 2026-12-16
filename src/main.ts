@@ -163,10 +163,6 @@ export default class BudgetFlowPlugin extends Plugin {
     const loadedData = this.normalizeStoredPluginData(await this.loadData());
     this.settings = Object.assign({}, DEFAULT_SETTINGS, loadedData.settings);
     this.settings.mobileUiScale = normalizeMobileUiScale(this.settings.mobileUiScale);
-    const parsedMobileEdgeIconY = Number(this.settings.mobileEdgeIconY);
-    this.settings.mobileEdgeIconY = Number.isFinite(parsedMobileEdgeIconY) && parsedMobileEdgeIconY > 0
-      ? Math.round(parsedMobileEdgeIconY)
-      : undefined;
     this.persistedConflictsByFilePath = loadedData.conflictsByFilePath;
   }
 
@@ -249,7 +245,6 @@ export default class BudgetFlowPlugin extends Plugin {
         data,
         conflictState,
         mobileUiScale: normalizeMobileUiScale(this.settings.mobileUiScale),
-        mobileEdgeIconY: this.settings.mobileEdgeIconY,
         onUpdate: (update: BudgetDataUpdate) => {
           void this.budgetPersistence.updateBudgetFile(file, update);
         },
@@ -257,13 +252,6 @@ export default class BudgetFlowPlugin extends Plugin {
           const normalized = normalizeMobileUiScale(scale);
           if (normalized === this.settings.mobileUiScale) return;
           this.settings.mobileUiScale = normalized;
-          void this.saveSettings();
-        },
-        onMobileEdgeIconYChange: (y: number) => {
-          const normalized = Math.round(y);
-          if (!Number.isFinite(normalized) || normalized <= 0) return;
-          if (normalized === this.settings.mobileEdgeIconY) return;
-          this.settings.mobileEdgeIconY = normalized;
           void this.saveSettings();
         },
         onResolveConflict: async (strategy: ConflictResolutionStrategy) => {

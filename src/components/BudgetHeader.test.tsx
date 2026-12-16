@@ -424,3 +424,51 @@ describe('BudgetHeader compensation equation', () => {
     expect(screen.getByRole('button', { name: 'Edit budget date' }).textContent).toBe('March 2026 Budget');
   });
 });
+
+describe('BudgetHeader compact date row', () => {
+  const renderCompact = (allocated: number) => {
+    const computation = computeCompensation(FLAT_COMPENSATION);
+    return render(
+      <BudgetHeader
+        month="2026-03"
+        takeHome={computation.takeHome}
+        allocated={allocated}
+        unallocated={computation.takeHome - allocated}
+        compensation={FLAT_COMPENSATION}
+        compensationComputation={computation}
+        isCompensationVirtual={false}
+        onCompensationChange={() => {}}
+        onPaycheckDateUpdate={() => {}}
+        compact
+        action={<button type="button">Show chart</button>}
+      />
+    ).container;
+  };
+  const leftText = (container: Element) => container.querySelector('.budget-header-left')?.textContent;
+
+  it('shows what is left and the action beside the date, and keeps the full equation', () => {
+    const container = renderCompact(6000);
+    const row = container.querySelector('.budget-header-top')!;
+
+    expect(leftText(row)).toBe('$750 left');
+    expect(within(row as HTMLElement).getByRole('button', { name: 'Show chart' })).toBeTruthy();
+    expect(container.querySelector('.budget-equation-term-allocated')?.textContent).toContain('$6,000.00');
+    expect(container.querySelector('.budget-equation-term-remaining')?.textContent).toContain('$750.00');
+  });
+
+  it('says over when more is allocated than earned, in whole dollars', () => {
+    const over = renderCompact(7000);
+    expect(leftText(over)).toBe('$250 over');
+    expect(over.querySelector('.budget-header-left.negative')).not.toBeNull();
+
+    const cents = renderCompact(6750.4);
+    expect(leftText(cents)).toBe('$0 left');
+    expect(cents.querySelector('.budget-header-left.negative')).toBeNull();
+  });
+
+  it('leaves the date row alone when it is not compact', () => {
+    const { container } = render(<BudgetHeaderHarness />);
+    expect(container.querySelector('.budget-header-left')).toBeNull();
+    expect(container.querySelector('.budget-equation-term-remaining')).not.toBeNull();
+  });
+});
