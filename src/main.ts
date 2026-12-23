@@ -11,6 +11,7 @@ import { StateUpdate } from './writeQueue';
 import {
   BudgetConflictState,
   BudgetPersistenceService,
+  BudgetUpdateOptions,
   BudgetWriteConflict,
   ConflictResolutionStrategy,
   PersistedBudgetConflictsByPath
@@ -248,8 +249,8 @@ export default class BudgetFlowPlugin extends Plugin {
         data,
         conflictState,
         mobileUiScale: normalizeMobileUiScale(this.settings.mobileUiScale),
-        onUpdate: (update: BudgetDataUpdate) => {
-          void this.budgetPersistence.updateBudgetFile(file, update);
+        onUpdate: (update: BudgetDataUpdate, options?: BudgetUpdateOptions) => {
+          void this.budgetPersistence.updateBudgetFile(file, update, options);
         },
         undoState: this.budgetPersistence.getUndoState(file.path),
         onUndo: (stepId: number) => this.budgetPersistence.undo(file, stepId),

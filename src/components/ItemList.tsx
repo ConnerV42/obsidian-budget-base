@@ -10,6 +10,10 @@ import { EditCommitGuard } from './editCommitGuard';
 import { AccountSuggestInput, collectAccountOptions } from './AccountSuggest';
 import { AddItemCard, AddItemPick, NewItem } from './AddItemCard';
 import type { UndoNotice } from './UndoBar';
+import { isTypingInTextField } from '../views/textFieldFocus';
+import { useRowIds } from './rowIds';
+import { RowElements, useRowDrag } from './useRowDrag';
+import { useRowMotion } from './useRowMotion';
 
 interface ItemListProps {
   items: BudgetItem[];
@@ -37,9 +41,8 @@ const FIELD_ORDER: BudgetItemField[] = ['tag', 'name', 'account', 'amount'];
 const getEditableFields = (item: BudgetItem): BudgetItemField[] =>
   hasBills(item) ? FIELD_ORDER.filter((field) => field !== 'amount') : FIELD_ORDER;
 
-// The row whose bill sheet is open. The name guards against the index pointing
-// at another row after the note changed on disk.
-type OpenBills = { index: number; name: string } | null;
+// A new order that was asked for but is not on screen yet: the note is saved first.
+const PENDING_ORDER_MS = 500;
 
 interface SortColumn {
   label: string;
@@ -56,16 +59,39 @@ const SORT_COLUMNS: Record<'name' | 'account' | 'amount', SortColumn> = {
   amount: { label: 'Amount', className: 'budget-item-sort-amount', ascending: 'amount-asc', descending: 'amount-desc', initial: 'amount-desc' }
 };
 
+// Made once: a new formatter for every row makes each render slower.
+const currencyFormat = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0
+});
+const formatCurrency = (amount: number) => currencyFormat.format(amount);
+
 const getFieldValue = (item: BudgetItem, field: BudgetItemField): string | number =>
   field === 'account' ? item.account ?? '' : item[field];
 
-// Where the row at `index` ends up after the row at `from` moves to `to`.
-const indexAfterMove = (index: number, from: number, to: number): number => {
-  if (index === from) return to;
-  if (from < index && index <= to) return index - 1;
-  if (to <= index && index < from) return index + 1;
-  return index;
-};
+const HandleIcon = () => (
+  <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">
+    {[3, 8, 13].map((y) => [2.5, 7.5].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.35" />))}
+  </svg>
+);
+
+const TrashIcon = () => (
+  <svg
+    width="17"
+    height="17"
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M3.5 5.5h13M8 5.5V3.8c0-.5.4-.8.8-.8h2.4c.4 0 .8.3.8.8v1.7M5.2 5.5l.7 10c0 .8.7 1.5 1.5 1.5h5.2c.8 0 1.5-.7 1.5-1.5l.7-10M8.4 9v4.6M11.6 9v4.6" />
+  </svg>
+);
 
 // Capitalize first letter of a string
 const capitalizeFirst = (str: string) => {
@@ -97,20 +123,24 @@ export function ItemList({
   const [isAdding, setIsAdding] = useState(false);
   // The next item starts with the tag and account of the last one.
   const [addPick, setAddPick] = useState<AddItemPick>({ tag: '', account: '' });
+  // Row state is kept by row id, so it stays with the row when the order changes.
+  const { ids: rowIds, nextId } = useRowIds(items);
   // The row that was just added is lit for a moment.
-  const [addedIndex, setAddedIndex] = useState<number | null>(null);
-  const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
-  const [focusedRowIndex, setFocusedRowIndex] = useState<number | null>(null);
-  const [pendingDeleteIndex, setPendingDeleteIndex] = useState<number | null>(null);
-  
-  const [openBills, setOpenBills] = useState<OpenBills>(null);
+  const [addedId, setAddedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [openBillsId, setOpenBillsId] = useState<number | null>(null);
+  const selectedIndex = selectedId === null ? -1 : rowIds.indexOf(selectedId);
 
   const inputRef = useRef<HTMLInputElement>(null);
-  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const dragOverRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const deleteTimeoutRef = useRef<number | null>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const ghostsRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const rowElementsRef = useRef<RowElements>(new Map());
+  const pointerTypeRef = useRef('');
+  const pendingOrderRef = useRef<{ ids: number[]; since: number } | null>(null);
+  const keepInViewRef = useRef(false);
+  const shownRestoreCountRef = useRef(restoreCount);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const focusAddButtonRef = useRef(false);
   const editCommitGuardRef = useRef(new EditCommitGuard());
@@ -123,21 +153,67 @@ export function ItemList({
     setEditing(null);
   };
 
-  const isBillsOpen = (index: number) =>
-    openBills?.index === index && openBills.name === items[index]?.name && hasBills(items[index]);
+  const isBillsOpen = (index: number) => rowIds[index] === openBillsId && hasBills(items[index]);
+
+  // Saves an edit that is still open. An iPhone keeps the focus in the input when a button
+  // is tapped, and not every browser fires blur when the input is removed.
+  const finishEdit = () => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== rowsRef.current && rowsRef.current?.contains(active)) active.blur();
+  };
 
   const toggleBills = (index: number) => {
-    // Closing removes the cell being typed in, and not every browser fires blur then.
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && listRef.current?.contains(active)) active.blur();
-    setFocusedRowIndex(index);
-    setPendingDeleteIndex(null);
-    setOpenBills(isBillsOpen(index) ? null : { index, name: items[index].name });
+    finishEdit();
+    setSelectedId(rowIds[index]);
+    setOpenBillsId(isBillsOpen(index) ? null : rowIds[index]);
   };
 
-  const setItemRef = (index: number) => (el: HTMLDivElement | null) => {
-    itemRefs.current[index] = el;
+  // The arrow keys work while the rows have the focus. A touch screen has no use for that.
+  const focusRows = () => {
+    if (pointerTypeRef.current !== 'touch') rowsRef.current?.focus({ preventScroll: true });
   };
+
+  const scrollToRow = (id: number) => {
+    rowElementsRef.current.get(id)?.scrollIntoView?.({ block: 'nearest' });
+  };
+
+  // A second key press must not use the old positions.
+  const changeOrder = (change: () => void) => {
+    const pending = pendingOrderRef.current;
+    if (pending && pending.ids === rowIds && Date.now() - pending.since < PENDING_ORDER_MS) return;
+    pendingOrderRef.current = { ids: rowIds, since: Date.now() };
+    change();
+  };
+
+  const drag = useRowDrag({
+    ids: rowIds,
+    rows: rowElementsRef.current,
+    getContainer: () => rowsRef.current,
+    disabled,
+    onMove: onReorderItem,
+    onReturn: (id) => {
+      motion.glideFrom(() => { drag.release(); });
+      setSelectedId(id);
+    }
+  });
+
+  const motion = useRowMotion({
+    ids: rowIds,
+    rows: rowElementsRef.current,
+    getContainer: () => rowsRef.current,
+    getGhosts: () => ghostsRef.current,
+    getFooter: () => (isAdding ? null : footerRef.current),
+    onNewOrder: ({ appeared }) => {
+      const droppedId = drag.release();
+      if (droppedId !== null) setSelectedId(droppedId);
+
+      // A row that undo brought back is the one to look at.
+      if (shownRestoreCountRef.current !== restoreCount && appeared.length === 1) setSelectedId(appeared[0]);
+
+      if (keepInViewRef.current && selectedId !== null) scrollToRow(selectedId);
+      keepInViewRef.current = false;
+    }
+  });
 
   useEffect(() => {
     if (editing && inputRef.current) {
@@ -148,18 +224,9 @@ export function ItemList({
   }, [editing]);
 
   useEffect(() => {
-    return () => {
-      if (deleteTimeoutRef.current !== null) {
-        window.clearTimeout(deleteTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
     const handlePointerDownOutside = (event: PointerEvent) => {
       if (!listRef.current?.contains(event.target as Node)) {
-        setFocusedRowIndex(null);
-        setPendingDeleteIndex(null);
+        setSelectedId(null);
       }
     };
 
@@ -167,20 +234,10 @@ export function ItemList({
     return () => document.removeEventListener('pointerdown', handlePointerDownOutside);
   }, []);
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(amount);
-  };
-
   const startEditing = (index: number, field: BudgetItemField, currentValue: string | number) => {
     if (disabled) return;
     editCommitGuardRef.current.startEditing();
-    setFocusedRowIndex(index);
-    setPendingDeleteIndex(null);
+    setSelectedId(rowIds[index]);
     const nextEditing = { index, field };
     editingRef.current = nextEditing;
     setEditing(nextEditing);
@@ -209,9 +266,6 @@ export function ItemList({
     }
     
     stopEditing();
-    if (field === 'name' && isBillsOpen(index)) {
-      setOpenBills({ index, name: String(value) });
-    }
     onItemUpdate(index, field, value);
   };
 
@@ -221,9 +275,11 @@ export function ItemList({
     if (e.key === 'Enter') {
       e.preventDefault();
       saveEdit();
+      focusRows();
     } else if (e.key === 'Escape') {
       editCommitGuardRef.current.reset();
       stopEditing();
+      focusRows();
     } else if (e.key === 'Tab') {
       e.preventDefault();
       navigateField(e.shiftKey ? 'prev' : 'next');
@@ -272,18 +328,15 @@ export function ItemList({
     if (!disabled) return;
     stopEditing();
     setIsAdding(false);
-    setPendingDeleteIndex(null);
-    setFocusedRowIndex(null);
-    setDraggedIndex(null);
-    setDragOverIndex(null);
+    setSelectedId(null);
+    drag.release();
   }, [disabled]);
 
-  // Undo can put rows at other indexes, and a second tap on "Delete?" must not hit another row.
+  // An edit is bound to an index, and undo can put rows at other indexes.
   useEffect(() => {
+    shownRestoreCountRef.current = restoreCount;
     stopEditing();
-    setPendingDeleteIndex(null);
-    setFocusedRowIndex(null);
-    setAddedIndex(null);
+    setAddedId(null);
   }, [restoreCount]);
 
   useLayoutEffect(() => {
@@ -292,130 +345,71 @@ export function ItemList({
     addButtonRef.current?.focus({ preventScroll: true });
   }, [isAdding]);
 
-  // PointerEvent-based drag and drop (works on both mouse and touch)
-  const handlePointerDown = (e: PointerEvent, index: number) => {
+  const deleteRow = (index: number, selectNext = false) => {
     if (disabled) return;
-    if (e.button !== 0) return;
-    e.preventDefault();
+    changeOrder(() => {
+      // An edit is bound to an index, and the rows below this one move up.
+      finishEdit();
+      const nextSelected = selectNext ? rowIds[index + 1] ?? rowIds[index - 1] ?? null : null;
+      if (selectNext || rowIds[index] === selectedId) setSelectedId(nextSelected);
+      if (rowIds[index] === openBillsId) setOpenBillsId(null);
+      onDeleteItem(index);
+      focusRows();
+    });
+  };
 
-    const draggedEl = itemRefs.current[index];
-    const startY = e.clientY;
-    const itemHeight = draggedEl?.getBoundingClientRect().height ?? 0;
+  const handleDeleteClick = (e: h.JSX.TargetedMouseEvent<HTMLButtonElement>, index: number) => {
+    e.stopPropagation();
+    // The next row slides under the pointer, and the rest of a double click must not hit it.
+    if (e.detail > 1) return;
+    deleteRow(index);
+  };
 
-    setDraggedIndex(index);
-    dragOverRef.current = null;
+  const handleRowsKeyDown = (e: h.JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as Element;
+    if (disabled || editing || isTypingInTextField(target) || target.closest('.budget-bill-sheet')) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey) return;
 
-    // Snapshot midpoints of all items before any transforms
-    const midpoints: number[] = [];
-    for (let i = 0; i < itemRefs.current.length; i++) {
-      const el = itemRefs.current[i];
-      if (el) {
-        const rect = el.getBoundingClientRect();
-        midpoints[i] = rect.top + rect.height / 2;
+    const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+    if (step !== 0) {
+      e.preventDefault();
+      const nextIndex = selectedIndex + step;
+      if (e.altKey) {
+        if (selectedIndex === -1 || nextIndex < 0 || nextIndex >= items.length) return;
+        changeOrder(() => {
+          keepInViewRef.current = true;
+          onReorderItem(selectedIndex, nextIndex);
+        });
+        return;
       }
+      const id = rowIds[selectedIndex === -1 ? 0 : Math.max(0, Math.min(items.length - 1, nextIndex))];
+      if (id === undefined) return;
+      setSelectedId(id);
+      scrollToRow(id);
+      return;
     }
 
-    // Add transition to non-dragged items for smooth shifting
-    for (let i = 0; i < itemRefs.current.length; i++) {
-      const el = itemRefs.current[i];
-      if (!el || i === index) continue;
-      el.style.transition = 'transform 150ms ease';
+    if (e.altKey || selectedIndex === -1) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      // A key that is held down must not empty the list.
+      if (!e.repeat) deleteRow(selectedIndex, true);
+    } else if (e.key === 'Enter' && target === rowsRef.current) {
+      e.preventDefault();
+      startEditing(selectedIndex, 'name', items[selectedIndex].name);
+    } else if (e.key === 'Escape') {
+      setSelectedId(null);
+      rowsRef.current?.blur();
     }
-
-    const handlePointerMove = (moveEvent: PointerEvent) => {
-      const y = moveEvent.clientY;
-
-      // Move the dragged element to follow the pointer
-      if (draggedEl) {
-        draggedEl.style.transform = `translateY(${y - startY}px)`;
-        draggedEl.style.zIndex = '100';
-      }
-
-      // Calculate insertion index by counting how many midpoints
-      // the pointer has crossed past the dragged item's original position
-      let insertionIndex = index;
-
-      // Check items below: each crossed midpoint moves insertion down
-      for (let i = index + 1; i < midpoints.length; i++) {
-        if (midpoints[i] !== undefined && y > midpoints[i]) {
-          insertionIndex = i;
-        } else {
-          break;
-        }
-      }
-
-      // Check items above: each crossed midpoint moves insertion up
-      if (insertionIndex === index) {
-        for (let i = index - 1; i >= 0; i--) {
-          if (midpoints[i] !== undefined && y < midpoints[i]) {
-            insertionIndex = i;
-          } else {
-            break;
-          }
-        }
-      }
-
-      const newOverIndex = insertionIndex === index ? null : insertionIndex;
-
-      if (newOverIndex !== dragOverRef.current) {
-        dragOverRef.current = newOverIndex;
-
-        // Shift items between original position and insertion point
-        for (let i = 0; i < itemRefs.current.length; i++) {
-          const el = itemRefs.current[i];
-          if (!el || i === index) continue;
-
-          let offset = 0;
-          if (newOverIndex !== null) {
-            if (index < newOverIndex && i > index && i <= newOverIndex) {
-              offset = -itemHeight;
-            }
-            if (index > newOverIndex && i >= newOverIndex && i < index) {
-              offset = itemHeight;
-            }
-          }
-
-          el.style.transform = offset ? `translateY(${offset}px)` : '';
-        }
-      }
-    };
-
-    const handlePointerUp = () => {
-      document.removeEventListener('pointermove', handlePointerMove);
-      document.removeEventListener('pointerup', handlePointerUp);
-
-      // Reset all element styles
-      for (let i = 0; i < itemRefs.current.length; i++) {
-        const el = itemRefs.current[i];
-        if (!el) continue;
-        el.style.transition = '';
-        el.style.transform = '';
-        el.style.zIndex = '';
-      }
-
-      const toIndex = dragOverRef.current;
-      if (toIndex !== null && toIndex !== index) {
-        setOpenBills((open) => open && { ...open, index: indexAfterMove(open.index, index, toIndex) });
-        onReorderItem(index, toIndex);
-      }
-
-      dragOverRef.current = null;
-      setDraggedIndex(null);
-      setDragOverIndex(null);
-    };
-
-    document.addEventListener('pointermove', handlePointerMove);
-    document.addEventListener('pointerup', handlePointerUp);
   };
 
   const handleAddItem = (item: NewItem) => {
     if (disabled) return;
-    const index = items.length;
-    setAddedIndex(index);
+    setAddedId(nextId);
     if (item.smoothed) {
       // The next step is the list of bills.
-      setOpenBills({ index, name: item.name });
-      setFocusedRowIndex(index);
+      setOpenBillsId(nextId);
+      setSelectedId(nextId);
       setIsAdding(false);
     }
     onAddItem(item.tag, item.name, item.amount, item.account, item.smoothed ? [] : undefined);
@@ -447,10 +441,7 @@ export function ItemList({
         disabled={disabled}
         title={`Sort by ${column.label.toLowerCase()}`}
         onClick={() => {
-          // Row indexes change with the order, so drop row-bound state.
-          setFocusedRowIndex(null);
-          setPendingDeleteIndex(null);
-          setOpenBills(null);
+          finishEdit();
           onSortItems(nextSort);
         }}
       >
@@ -515,36 +506,6 @@ export function ItemList({
         )}
       </div>
     );
-  };
-
-  const schedulePendingDeleteReset = () => {
-    if (deleteTimeoutRef.current !== null) {
-      window.clearTimeout(deleteTimeoutRef.current);
-    }
-    deleteTimeoutRef.current = window.setTimeout(() => {
-      setPendingDeleteIndex(null);
-    }, 2500);
-  };
-
-  const handleDeleteClick = (e: h.JSX.TargetedMouseEvent<HTMLButtonElement>, index: number) => {
-    if (disabled) return;
-    e.stopPropagation();
-    setFocusedRowIndex(index);
-    if (pendingDeleteIndex === index) {
-      if (deleteTimeoutRef.current !== null) {
-        window.clearTimeout(deleteTimeoutRef.current);
-      }
-      setPendingDeleteIndex(null);
-      setFocusedRowIndex(null);
-      setOpenBills((open) => {
-        if (!open || open.index === index) return null;
-        return open.index > index ? { ...open, index: open.index - 1 } : open;
-      });
-      onDeleteItem(index);
-      return;
-    }
-    setPendingDeleteIndex(index);
-    schedulePendingDeleteReset();
   };
 
   const renderBillsToggle = (item: BudgetItem, index: number) => {
@@ -683,6 +644,83 @@ export function ItemList({
     }
   };
 
+  const renderRow = (item: BudgetItem, index: number) => {
+    const id = rowIds[index];
+    const isSelected = id === selectedId;
+    const stateClasses = [
+      isSelected && 'row-focused',
+      drag.pressedId === id && 'row-pressed',
+      drag.draggedId === id && 'dragging'
+    ].filter(Boolean).join(' ');
+
+    return (
+      <div
+        key={id}
+        ref={(el) => {
+          if (el) rowElementsRef.current.set(id, el);
+          else rowElementsRef.current.delete(id);
+        }}
+        className={`budget-item-group ${stateClasses}`}
+        style={{ '--budget-row-color': getColor(item.tag) } as h.JSX.CSSProperties}
+      >
+        <div
+          className={`budget-item ${addedId === id ? 'just-added' : ''}`}
+          onAnimationEnd={() => setAddedId(null)}
+          onPointerDown={(e) => drag.handlePointerDown(e, id, false)}
+          onClick={() => {
+            if (disabled) return;
+            setSelectedId(isSelected ? null : id);
+            focusRows();
+          }}
+        >
+          <span className="budget-item-lead">
+            <span className="budget-item-dot" title={item.tag} />
+            {!disabled && (
+              <span
+                className="budget-item-drag-handle"
+                title="Drag to move"
+                data-ignore-swipe="true"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  drag.handlePointerDown(e, id, true);
+                }}
+              >
+                <HandleIcon />
+              </span>
+            )}
+          </span>
+          <div className="budget-item-left">
+            {renderEditableField(item, index, 'name')}
+            {hasBills(item) && renderBillsToggle(item, index)}
+            {renderEditableField(item, index, 'tag')}
+          </div>
+          {renderAccountCell(item, index)}
+          <div className="budget-item-right">
+            {renderEditableField(item, index, 'amount')}
+            <button
+              type="button"
+              className="budget-item-delete"
+              disabled={disabled}
+              onClick={(e) => handleDeleteClick(e, index)}
+              title="Delete"
+              aria-label={`Delete ${item.name}`}
+            >
+              <TrashIcon />
+            </button>
+          </div>
+        </div>
+        {isBillsOpen(index) && (
+          <BillSheet
+            itemName={item.name}
+            bills={item.bills ?? []}
+            disabled={disabled}
+            onChange={(update) => onItemBillsChange(index, update)}
+          />
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className={`budget-item-list ${disabled ? 'locked' : ''}`} ref={listRef}>
       {disabled && (
@@ -693,7 +731,6 @@ export function ItemList({
       {items.length > 0 && (
         <div className="budget-item-header">
           <div className="budget-item-header-left">
-            <span className="budget-item-drag-handle budget-item-header-spacer" aria-hidden="true">⋮⋮</span>
             {renderSortButton(SORT_COLUMNS.name)}
           </div>
           <div className="budget-item-header-account">
@@ -701,81 +738,45 @@ export function ItemList({
           </div>
           <div className="budget-item-header-right">
             {renderSortButton(SORT_COLUMNS.amount)}
-            <span className="budget-item-delete budget-item-header-spacer" aria-hidden="true">×</span>
           </div>
         </div>
       )}
-      {items.map((item, index) => (
-        <div
-          ref={setItemRef(index)}
-          key={`${index}-${item.name}`}
-          className="budget-item-group"
-        >
-          <div
-            className={`budget-item ${draggedIndex === index ? 'dragging' : ''} ${dragOverIndex === index ? 'drag-over' : ''} ${focusedRowIndex === index ? 'row-focused' : ''} ${addedIndex === index ? 'just-added' : ''}`}
-            onAnimationEnd={() => setAddedIndex(null)}
-            onClick={() => {
-              setFocusedRowIndex(index);
-              if (pendingDeleteIndex !== index) {
-                setPendingDeleteIndex(null);
-              }
-            }}
-          >
-            <div className="budget-item-left">
-              <span
-                className="budget-item-drag-handle"
-                onClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => handlePointerDown(e as unknown as PointerEvent, index)}
-              >⋮⋮</span>
-              {hasBills(item) && renderBillsToggle(item, index)}
-              {renderEditableField(item, index, 'name')}
-              {renderEditableField(item, index, 'tag')}
-            </div>
-            {renderAccountCell(item, index)}
-            <div className="budget-item-right">
-              {renderEditableField(item, index, 'amount')}
-              <button
-                className={`budget-item-delete ${pendingDeleteIndex === index ? 'confirming' : ''}`}
-                disabled={disabled}
-                onClick={(e) => handleDeleteClick(e, index)}
-                title={pendingDeleteIndex === index ? 'Tap again to confirm delete' : 'Delete item'}
-              >
-                {pendingDeleteIndex === index ? 'Delete?' : '×'}
-              </button>
-            </div>
-          </div>
-          {isBillsOpen(index) && (
-            <BillSheet
-              itemName={item.name}
-              bills={item.bills ?? []}
-              disabled={disabled}
-              onChange={(update) => onItemBillsChange(index, update)}
-            />
-          )}
-        </div>
-      ))}
+      <div
+        ref={rowsRef}
+        className="budget-item-rows"
+        role="group"
+        aria-label="Budget items"
+        tabIndex={disabled || items.length === 0 ? undefined : 0}
+        onPointerDownCapture={(e) => { pointerTypeRef.current = e.pointerType; }}
+        onClickCapture={drag.handleClickCapture}
+        onKeyDown={handleRowsKeyDown}
+      >
+        <div ref={ghostsRef} className="budget-item-ghosts" aria-hidden="true" />
+        {items.map(renderRow)}
+      </div>
 
-      {!disabled && isAdding ? (
-        <AddItemCard
-          items={items}
-          getColor={getColor}
-          pick={addPick}
-          onPickChange={setAddPick}
-          onAdd={handleAddItem}
-          onClose={closeAddCard}
-          undoNotice={addUndoNotice}
-        />
-      ) : !disabled ? (
-        <button
-          ref={addButtonRef}
-          type="button"
-          className="budget-add-item-btn"
-          onClick={() => setIsAdding(true)}
-        >
-          + Add item
-        </button>
-      ) : null
-      }
+      <div ref={footerRef}>
+        {!disabled && isAdding ? (
+          <AddItemCard
+            items={items}
+            getColor={getColor}
+            pick={addPick}
+            onPickChange={setAddPick}
+            onAdd={handleAddItem}
+            onClose={closeAddCard}
+            undoNotice={addUndoNotice}
+          />
+        ) : !disabled ? (
+          <button
+            ref={addButtonRef}
+            type="button"
+            className="budget-add-item-btn"
+            onClick={() => setIsAdding(true)}
+          >
+            + Add item
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

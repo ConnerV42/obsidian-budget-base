@@ -2,7 +2,7 @@ import type { TFile } from 'obsidian';
 import { describe, expect, it } from 'vitest';
 import type { BudgetData } from '../parser';
 import { parseBudgetMarkdown, serializeBudgetMarkdown } from '../parser';
-import { BudgetPersistenceService } from './budgetPersistence';
+import { BudgetPersistenceService, BudgetUpdateOptions } from './budgetPersistence';
 
 const file = { path: '2026-03-budget.md', basename: '2026-03-budget' } as unknown as TFile;
 
@@ -33,8 +33,8 @@ function setup() {
   });
   // What the dashboard does on every render.
   const open = () => service.getLatestData(file.path, parseBudgetMarkdown(content) as BudgetData, content);
-  const change = async (update: (prev: BudgetData) => BudgetData) => {
-    await service.updateBudgetFile(file, update);
+  const change = async (update: (prev: BudgetData) => BudgetData, options?: BudgetUpdateOptions) => {
+    await service.updateBudgetFile(file, update, options);
     await settle();
     open();
   };
@@ -61,7 +61,33 @@ const setFirstAmount = (amount: number) => (prev: BudgetData): BudgetData => ({
   categories: [{ name: 'Items', items: prev.categories[0].items.map((item, i) => (i === 0 ? { ...item, amount } : item)) }]
 });
 
+const moveFirstTo = (to: number) => (prev: BudgetData): BudgetData => {
+  const items = [...prev.categories[0].items];
+  items.splice(to, 0, ...items.splice(0, 1));
+  return { ...prev, categories: [{ name: 'Items', items }] };
+};
+
 describe('undo in the persistence service', () => {
+  it('saves a moved row without a step, and undo of an earlier change keeps the move', async () => {
+    const { service, change, read, labels, open } = setup();
+    const rows = () => read().split('\n').filter((line) => /^\| (Rent|Savings)/.test(line)).map((line) => line.split(' | ')[0].slice(2));
+
+    await change(moveFirstTo(1), { movedRowTo: 1 });
+    expect(rows()).toEqual(['Savings', 'Rent']);
+    expect(labels()).toEqual([null, null]);
+
+    await change(setFirstAmount(150));
+    await change(moveFirstTo(1), { movedRowTo: 1 });
+    expect(labels()).toEqual(['Changed Savings from $100 to $150', null]);
+    expect(rows()).toEqual(['Rent', 'Savings']);
+
+    service.undo(file);
+    await settle();
+    open();
+    // Both rows are back in the order of the note at the start, with the old amount.
+    expect(read()).toBe(NOTE);
+  });
+
   it('writes the exact earlier note back, and redo writes the change again', async () => {
     const { service, change, read, labels, open } = setup();
     await change(setFirstAmount(600));

@@ -4,6 +4,12 @@ import { LatestWriteQueue, StateUpdate } from '../writeQueue';
 import { BudgetUndoHistory, EMPTY_UNDO_STATE, UndoState, describeBudgetChange } from '../undo';
 
 type BudgetDataUpdate = StateUpdate<BudgetData>;
+
+export interface BudgetUpdateOptions {
+  /** Set when a row was moved by hand: its new index. The move is saved, but it is not an undo step. */
+  movedRowTo?: number;
+}
+
 export type ConflictResolutionStrategy = 'use-remote' | 'retry-local' | 'keep-paused';
 
 export interface BudgetWriteConflict {
@@ -93,7 +99,7 @@ export class BudgetPersistenceService {
     };
   }
 
-  async updateBudgetFile(file: TFile, update: BudgetDataUpdate) {
+  async updateBudgetFile(file: TFile, update: BudgetDataUpdate, { movedRowTo }: BudgetUpdateOptions = {}) {
     let state = this.fileSyncStates.get(file.path);
     if (!state) {
       const content = await this.options.readFile(file);
@@ -111,7 +117,7 @@ export class BudgetPersistenceService {
 
     const previousData = state.queue.current;
     const latestData = state.queue.apply(update);
-    this.recordUndoStep(state, previousData, latestData);
+    this.recordUndoStep(state, previousData, latestData, movedRowTo);
 
     if (state.conflict) {
       this.syncConflictPendingLocalSnapshot(file.path, state, latestData);
@@ -197,11 +203,15 @@ export class BudgetPersistenceService {
       || state.historyContent === state.baseContent;
   }
 
-  private recordUndoStep(state: FileSyncState, before: BudgetData, after: BudgetData) {
+  private recordUndoStep(state: FileSyncState, before: BudgetData, after: BudgetData, movedRowTo?: number) {
     try {
       const { serializeBudget } = this.options;
       const beforeContent = serializeBudget(before);
       state.historyContent = serializeBudget(after);
+      if (movedRowTo !== undefined) {
+        state.history.followMove(before, after, movedRowTo);
+        return;
+      }
       // A new pane width is saved in the note too, but it is not a step.
       if (serializeBudget({ ...after, layout: before.layout }) !== beforeContent) {
         state.history.record(describeBudgetChange(before, after), before);

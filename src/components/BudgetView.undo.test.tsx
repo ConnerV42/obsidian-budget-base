@@ -26,9 +26,10 @@ function Harness() {
   return (
     <BudgetView
       data={data}
-      onUpdate={(update) => {
+      onUpdate={(update, options) => {
         const next = typeof update === 'function' ? update(data) : update;
-        history.record(describeBudgetChange(data, next), data);
+        if (options?.movedRowTo !== undefined) history.followMove(data, next, options.movedRowTo);
+        else history.record(describeBudgetChange(data, next), data);
         setData(next);
       }}
       mobileUiScale={1}
@@ -70,6 +71,26 @@ describe('BudgetView undo notice', () => {
     expect(names(container)).toEqual(['Rent', 'Savings', 'Trash']);
   });
 
+  it('says nothing about a row that was moved, and keeps offering the change before it', () => {
+    const { container } = render(<Harness />);
+    const dock = () => container.querySelector('.budget-undo-dock')?.textContent ?? '';
+    const moveDown = (index: number) => {
+      fireEvent.click(container.querySelectorAll('.budget-item')[index]);
+      fireEvent.keyDown(container.querySelector('.budget-item-rows')!, { key: 'ArrowDown', altKey: true });
+    };
+
+    moveDown(0);
+    expect(names(container)).toEqual(['Savings', 'Rent']);
+    expect(dock()).not.toContain('Undo');
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Add item' }));
+    addItem('Trash');
+    moveDown(0);
+    const card = within(screen.getByRole('group', { name: 'New item' }));
+    fireEvent.click(card.getByRole('button', { name: 'Undo' }));
+    expect(names(container)).toEqual(['Rent', 'Savings']);
+  });
+
   it('leaves every other change to the bar', () => {
     const { container } = render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: '+ Add item' }));
@@ -77,7 +98,6 @@ describe('BudgetView undo notice', () => {
     addItem('Trash');
 
     const remove = container.querySelector<HTMLElement>('.budget-item .budget-item-delete')!;
-    fireEvent.click(remove);
     fireEvent.click(remove);
     expect(names(container)).toEqual(['Savings', 'Trash']);
     expect(card.queryByRole('button', { name: 'Undo' })).toBeNull();

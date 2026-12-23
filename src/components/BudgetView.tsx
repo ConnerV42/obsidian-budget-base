@@ -17,7 +17,7 @@ import type { ChartGroupBy } from '../chartGroups';
 import { UndoBar, useUndoNotice } from './UndoBar';
 import { EMPTY_UNDO_STATE, UndoState } from '../undo';
 import { normalizeTag, normalizeTagColorMap } from '../tagUtils';
-import { BudgetConflictState, ConflictResolutionStrategy } from '../services/budgetPersistence';
+import { BudgetConflictState, BudgetUpdateOptions, ConflictResolutionStrategy } from '../services/budgetPersistence';
 import {
   applyComputedIncome,
   cloneCompensation,
@@ -32,7 +32,7 @@ import {
 
 interface BudgetViewProps {
   data: BudgetData;
-  onUpdate: (update: BudgetData | ((prev: BudgetData) => BudgetData)) => void;
+  onUpdate: (update: BudgetData | ((prev: BudgetData) => BudgetData), options?: BudgetUpdateOptions) => void;
   mobileUiScale: number;
   onMobileUiScaleChange: (scale: number) => void;
   conflictState?: BudgetConflictState | null;
@@ -525,7 +525,8 @@ export function BudgetView({
 
   const handleReorderItem = (fromIndex: number, toIndex: number) => {
     if (allocationsLocked) return;
-    onUpdate((prev) => {
+    // Not through `onUpdate`: a move is no undo step, so the notice of the last step stays where it is.
+    saveUpdate((prev) => {
       const prevItems = flattenItems(prev);
       const newItems = [...prevItems];
       const [movedItem] = newItems.splice(fromIndex, 1);
@@ -535,7 +536,7 @@ export function BudgetView({
         ...prev,
         categories: [{ name: 'Items', items: newItems }]
       };
-    });
+    }, { movedRowTo: toIndex });
   };
 
   // A sort is a one-time reorder of the note, the same as the pane-menu sort.

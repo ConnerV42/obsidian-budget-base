@@ -50,7 +50,6 @@ describe('describeBudgetChange', () => {
   it('names a new order', () => {
     const sorted = sortBudgetData(makeBudget(), 'amount-desc');
     expect(describeBudgetChange(makeBudget(), sorted)).toEqual({ label: 'Sorted by amount', major: true });
-    expect(label([ITEMS[1], ITEMS[2], ITEMS[0], ITEMS[3]])).toBe('Moved a row');
     expect(label([ITEMS[0], ITEMS[3], ITEMS[2], ITEMS[1]])).toBe('Sorted the list');
   });
 
@@ -122,6 +121,73 @@ describe('BudgetUndoHistory', () => {
     expect(history.undo(c, shownId)?.categories).toBe(a.categories);
     expect(history.undo(a, shownId)).toBeNull();
     expect(history.redo(a)?.categories).toBe(b.categories);
+  });
+
+  describe('after a row was moved by hand', () => {
+    const [rent, savings, music, power] = ITEMS;
+    const namesOf = (data: BudgetData | null) => data?.categories[0].items.map((item) => item.name);
+    // The note is read again after a save, so every item is a new object then.
+    const reread = (items: BudgetItem[]) => makeBudget(items.map((item) => ({ ...item })));
+    const move = (history: BudgetUndoHistory, current: BudgetData, from: number, to: number) => {
+      const items = [...current.categories[0].items];
+      items.splice(to, 0, ...items.splice(from, 1));
+      const after = makeBudget(items);
+      history.followMove(current, after, to);
+      return reread(items);
+    };
+
+    it('makes no step', () => {
+      const history = new BudgetUndoHistory();
+      move(history, makeBudget(), 0, 2);
+      expect(history.state).toEqual({ undo: null, redo: null, restoreCount: 0 });
+    });
+
+    it('undoes an earlier delete and leaves the moved row in place', () => {
+      const history = new BudgetUndoHistory();
+      history.record(change('Deleted Music'), makeBudget());
+      const current = move(history, reread([rent, savings, power]), 2, 0);
+
+      expect(history.state.undo?.label).toBe('Deleted Music');
+      const restored = history.undo(current);
+      expect(namesOf(restored)).toEqual(['Power', 'Rent', 'Savings', 'Music']);
+      expect(namesOf(history.redo(restored as BudgetData))).toEqual(['Power', 'Rent', 'Savings']);
+    });
+
+    it('undoes an earlier edit of the moved row in its new place', () => {
+      const history = new BudgetUndoHistory();
+      history.record(change('Renamed Rent'), makeBudget());
+      const renamed = [{ ...rent, name: 'Lease', amount: 600 }, savings, music, power];
+      history.record(change('Changed Power'), reread(renamed));
+      const edited = [renamed[0], savings, music, { ...power, amount: 120 }];
+      let current = move(history, reread(edited), 0, 3);
+      current = move(history, current, 1, 0);
+
+      const first = history.undo(current) as BudgetData;
+      expect(first.categories[0].items.map((item) => [item.name, item.amount]))
+        .toEqual([['Music', 10.5], ['Savings', 200], ['Power', 100], ['Lease', 600]]);
+      const second = history.undo(first) as BudgetData;
+      expect(second.categories[0].items.map((item) => [item.name, item.amount]))
+        .toEqual([['Music', 10.5], ['Savings', 200], ['Power', 100], ['Rent', 500]]);
+    });
+
+    it('brings the whole old order back when a sort is undone', () => {
+      const history = new BudgetUndoHistory();
+      history.record(change('Deleted News'), makeBudget([{ tag: 'Sub', name: 'News', amount: 5 }, ...ITEMS]));
+      history.record(change('Sorted by name'), makeBudget());
+      const current = move(history, reread([music, power, rent, savings]), 0, 3);
+
+      const unsorted = history.undo(current) as BudgetData;
+      expect(namesOf(unsorted)).toEqual(['Rent', 'Savings', 'Music', 'Power']);
+      expect(namesOf(history.undo(unsorted))).toEqual(['News', 'Rent', 'Savings', 'Music', 'Power']);
+    });
+
+    it('keeps redo, and the move with it', () => {
+      const history = new BudgetUndoHistory();
+      history.record(change('Deleted Music'), makeBudget());
+      const restored = history.undo(makeBudget([rent, savings, power])) as BudgetData;
+      const current = move(history, restored, 3, 0);
+      expect(namesOf(history.redo(current))).toEqual(['Power', 'Rent', 'Savings']);
+    });
   });
 
   it('keeps the current pane widths', () => {

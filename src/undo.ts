@@ -5,10 +5,11 @@
 import type { BudgetData, BudgetItem } from './parser';
 import type { BudgetBill } from './bills';
 import { ItemSortOption, detectItemSort } from './sorting';
+import { matchRowIds } from './matchRowIds';
 
 export interface BudgetChange {
   label: string;
-  /** Deletes, new orders and renames: worth offering Undo for on every device. */
+  /** Deletes, sorts and renames: worth offering Undo for on every device. */
   major: boolean;
 }
 
@@ -59,6 +60,16 @@ export class BudgetUndoHistory {
     this.redoEntries = [];
   }
 
+  /**
+   * A row moved by hand is not a step, because it is easy to move back. The kept
+   * budgets follow the move, so undo of an earlier change leaves the row in place.
+   */
+  followMove(before: BudgetData, after: BudgetData, movedTo: number) {
+    if (before === after) return;
+    moveRowInEntries(this.undoEntries, before, after, movedTo);
+    moveRowInEntries(this.redoEntries, before, after, movedTo);
+  }
+
   /** The budget to restore, or null when there is nothing to undo. */
   undo(current: BudgetData, stepId?: number): BudgetData | null {
     return this.travel(this.undoEntries, this.redoEntries, current, stepId);
@@ -94,6 +105,45 @@ export class BudgetUndoHistory {
     this.restoreCount += 1;
     // The pane widths are not part of the budget, so undo leaves them alone.
     return { ...data, layout: current.layout };
+  }
+}
+
+/**
+ * Neighbors in the list of steps differ by one change, so rows are matched from
+ * one kept budget to the next, starting at the current one.
+ */
+function moveRowInEntries(entries: HistoryEntry[], before: BudgetData, after: BudgetData, movedTo: number) {
+  let nextId = 0;
+  const createId = () => nextId++;
+
+  let items = flattenItems(before);
+  let ids = items.map(createId);
+  const order = matchRowIds(items, ids, flattenItems(after), createId);
+  const movedId = order[movedTo];
+
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i];
+    const entryItems = flattenItems(entry.data);
+    const entryIds = matchRowIds(items, ids, entryItems, createId);
+
+    // This step is a sort. Going back over it brings the whole old order back.
+    const shared = entryIds.filter((id) => ids.includes(id));
+    if (ids.filter((id) => entryIds.includes(id)).some((id, index) => id !== shared[index])) return;
+
+    const from = entryIds.indexOf(movedId);
+    if (from !== -1) {
+      const moved = [...entryItems];
+      const [item] = moved.splice(from, 1);
+      const rest = entryIds.filter((id) => id !== movedId);
+      // Below the row it is under now, or else above the row it is over now.
+      const above = order.slice(0, movedTo).reverse().find((id) => rest.includes(id));
+      const below = order.slice(movedTo + 1).find((id) => rest.includes(id));
+      const to = above !== undefined ? rest.indexOf(above) + 1 : below !== undefined ? rest.indexOf(below) : from;
+      moved.splice(to, 0, item);
+      entry.data = { ...entry.data, categories: [{ name: 'Items', items: moved }] };
+    }
+    items = entryItems;
+    ids = entryIds;
   }
 }
 
@@ -143,7 +193,7 @@ function describeItems(before: BudgetItem[], after: BudgetItem[]): BudgetChange 
   const added = after.filter((item) => !before.includes(item));
 
   if (removed.length === 0 && added.length === 0) {
-    return before.some((item, index) => item !== after[index]) ? describeOrder(before, after) : null;
+    return before.some((item, index) => item !== after[index]) ? describeOrder(after) : null;
   }
 
   if (added.length === 0) return describeDelete(removed);
@@ -158,16 +208,9 @@ function describeItems(before: BudgetItem[], after: BudgetItem[]): BudgetChange 
   return { label: 'Changed the list', major: true };
 }
 
-function describeOrder(before: BudgetItem[], after: BudgetItem[]): BudgetChange {
+function describeOrder(after: BudgetItem[]): BudgetChange {
   const sort = detectItemSort(after);
-  if (sort) return { label: `Sorted by ${SORT_NAMES[sort] ?? sort}`, major: true };
-
-  const index = before.findIndex((item, i) => item !== after[i]);
-  const isOneMove = [before[index], after[index]].some((moved) => {
-    const rest = after.filter((item) => item !== moved);
-    return before.filter((item) => item !== moved).every((item, i) => item === rest[i]);
-  });
-  return { label: isOneMove ? 'Moved a row' : 'Sorted the list', major: true };
+  return { label: sort ? `Sorted by ${SORT_NAMES[sort] ?? sort}` : 'Sorted the list', major: true };
 }
 
 function describeDelete(removed: BudgetItem[]): BudgetChange {

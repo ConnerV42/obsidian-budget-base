@@ -276,22 +276,8 @@ body.budget-resizing-splitter * {
     position: static;
   }
 
-  .budget-item-left {
-    gap: 6px;
-  }
-
-  .budget-item-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .budget-item-input {
     width: 70px;
-  }
-
-  .budget-item-drag-handle {
-    opacity: 1;
   }
 
   .budget-item-name-input,
@@ -1069,6 +1055,21 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 /* Item Styles */
 /* The list is a size container: a narrow list keeps the columns but tightens them. */
 .budget-item-list {
+  --budget-row-height: 47px;
+  --budget-row-pad-start: 8px;
+  --budget-row-pad-end: 6px;
+  /* The dot and the drag handle, before the name. */
+  --budget-row-lead: 16px;
+  --budget-row-name-start: calc(var(--budget-row-pad-start) + var(--budget-row-lead) + 4px);
+  --budget-row-delete-space: 38px;
+  /* How much of the tag color a selected row takes. */
+  --budget-row-tint-amount: 17%;
+  --budget-row-lift: 1.012;
+  --budget-row-sink: 0.996;
+  --budget-row-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Short on purpose: longer than this and the list feels slow. */
+  --budget-row-time: 0.12s;
+  --budget-row-slide-time: 0.15s;
   container-type: inline-size;
   container-name: budget-items;
 }
@@ -1081,18 +1082,19 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   grid-template-columns: minmax(0, 56%) minmax(0, 1fr) auto;
   column-gap: 12px;
   align-items: center;
+  padding: 0 var(--budget-row-pad-end) 0 var(--budget-row-pad-start);
 }
 
 .budget-item-header {
-  padding: 0 0 4px;
+  padding-bottom: 4px;
   border-bottom: 1px solid var(--background-modifier-border);
 }
 
 .budget-item-header-left {
   display: flex;
   align-items: center;
-  gap: 10px;
   min-width: 0;
+  padding-left: var(--budget-row-lead);
 }
 
 .budget-item-header-account {
@@ -1103,12 +1105,7 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-}
-
-/* Hidden copies of the drag handle and delete button keep the labels in line with the rows. */
-.budget-item-header .budget-item-header-spacer {
-  visibility: hidden;
-  pointer-events: none;
+  padding-right: var(--budget-row-delete-space);
 }
 
 .budget-item-header .budget-item-sort-btn {
@@ -1149,28 +1146,184 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   opacity: 0.6;
 }
 
-.budget-item {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--background-modifier-border);
-  border-radius: 4px;
-  transition: background 0.15s ease, opacity 0.15s ease, border-color 0.15s ease;
+/* The rows are one place to focus: the arrow keys then move from row to row. */
+.budget-item-rows {
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.budget-item-rows input {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.budget-item-rows:focus {
+  outline: none;
+}
+
+.budget-item-rows:focus-visible:not(:has(.row-focused)) {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+/* Rows that were just deleted fade out here. */
+.budget-item-ghosts {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* While a row is dragged, this marks where it will land. */
+.budget-item-rows::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--budget-drop-height, 0);
+  translate: 0 var(--budget-drop-top, 0);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--text-normal) 4%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text-normal) 32%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.budget-item-rows.is-dragging::before {
+  opacity: 1;
+  transition: translate var(--budget-row-time) var(--budget-row-ease), opacity 0.1s;
 }
 
 .budget-item-group {
+  --budget-row-base: color-mix(in srgb, var(--text-normal) 4%, var(--background-secondary));
+  --budget-row-tint: color-mix(in srgb, var(--budget-row-color) var(--budget-row-tint-amount), var(--budget-row-base));
+  --budget-row-ring: color-mix(in srgb, var(--budget-row-color) 45%, color-mix(in srgb, var(--text-normal) 16%, transparent));
   position: relative;
+  /* Holds the margins of the bill sheet, so the color goes all the way around it. */
+  display: flow-root;
+  border-radius: 10px;
+  scroll-margin-block: 64px;
+  transition: background-color 0.08s, box-shadow var(--budget-row-time), scale var(--budget-row-time) var(--budget-row-ease);
 }
 
-.budget-item-group:last-child > .budget-item:last-child {
-  border-bottom: none;
+/* The line between two rows. It starts under the name, and is not there next to a lit row. */
+.budget-item-group::after {
+  content: "";
+  position: absolute;
+  left: var(--budget-row-name-start);
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--background-modifier-border);
+  pointer-events: none;
+  transition: opacity 0.08s;
+}
+
+.budget-item-group:last-child::after,
+.budget-item-group:is(.row-focused, .row-pressed, .dragging)::after,
+.budget-item-group:has(> .budget-bill-sheet)::after,
+.budget-item-group:has(+ :is(.row-focused, .row-pressed))::after,
+.budget-item-rows.is-dragging .budget-item-group::after {
+  opacity: 0;
+}
+
+.budget-item {
+  position: relative;
+  min-height: var(--budget-row-height);
+  border-radius: 10px;
+  transition: min-height var(--budget-row-time) var(--budget-row-ease);
+}
+
+.budget-item-group.row-pressed {
+  background: color-mix(in srgb, var(--text-normal) 9%, var(--background-secondary));
+  scale: var(--budget-row-sink);
+  transition-duration: 0.05s;
+  /* A finger that starts to scroll lets go within this time, so rows do not flash. */
+  transition-delay: 0.03s;
+}
+
+.budget-item-group.row-focused {
+  z-index: 1;
+  background: var(--budget-row-tint);
+  box-shadow: inset 0 0 0 1px var(--budget-row-ring);
+}
+
+.budget-item-group.dragging {
+  z-index: 3;
+  background: var(--budget-row-tint);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.36), inset 0 0 0 1px var(--budget-row-ring);
+  scale: var(--budget-row-lift);
+}
+
+.budget-item-rows.is-dragging .budget-item-group:not(.dragging) {
+  background: var(--background-primary);
+  box-shadow: none;
+  transition: translate var(--budget-row-slide-time) var(--budget-row-ease), background-color 0.08s;
+}
+
+.budget-item-rows.is-dragging,
+.budget-item-rows.is-dragging * {
+  cursor: grabbing !important;
 }
 
 .budget-item-left {
   display: flex;
   align-items: center;
-  gap: 10px;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
+  padding-left: var(--budget-row-lead);
+}
+
+/* The tag dot and the drag handle share one place at the start of the row. */
+.budget-item-lead {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--budget-row-name-start) - 1px);
+}
+
+.budget-item-dot {
+  position: absolute;
+  top: calc(50% - 4px);
+  left: var(--budget-row-pad-start);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--budget-row-color);
+  /* Ring: keeps a dark tag color visible on a dark background. */
+  box-shadow: 0 0 0 1px var(--background-modifier-border-hover, rgba(128, 128, 128, 0.5));
+  opacity: 0;
+  transition: scale var(--budget-row-time) var(--budget-row-ease), opacity 0.08s;
+}
+
+.budget-item-drag-handle {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  cursor: grab;
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+  transition: scale var(--budget-row-time) var(--budget-row-ease), opacity 0.08s, color 0.08s;
+}
+
+.budget-item-drag-handle svg {
+  display: block;
+  width: 10px;
+  height: 16px;
+}
+
+.budget-item-group:is(.row-focused, .dragging) .budget-item-drag-handle {
+  color: var(--text-normal);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.budget-item-rows.is-dragging .row-focused:not(.dragging) :is(.budget-item-drag-handle, .budget-item-delete) {
+  opacity: 0.25;
 }
 
 .budget-item-tag {
@@ -1183,6 +1336,10 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   border-radius: 4px;
   color: white;
   white-space: nowrap;
+  max-width: 18ch;
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .budget-item-name {
@@ -1194,14 +1351,10 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 }
 
 .budget-item-name.clickable {
-  cursor: pointer;
+  cursor: text;
   padding: 2px 4px;
-  border-radius: 4px;
-  transition: background 0.15s;
-}
-
-.budget-item-name.clickable:hover {
-  background: var(--background-modifier-hover);
+  border-radius: 5px;
+  transition: background 0.12s;
 }
 
 .budget-item-tag.clickable {
@@ -1221,17 +1374,16 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 
 .budget-item-amount {
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--text-normal);
 }
 
 .budget-item-amount.clickable {
-  cursor: pointer;
+  cursor: text;
   padding: 2px 6px;
-  border-radius: 4px;
-}
-
-.budget-item-amount.clickable:hover {
-  background: var(--background-modifier-hover);
+  border-radius: 5px;
+  transition: background 0.12s;
 }
 
 /* Account: the account the money is drawn from (optional) */
@@ -1252,14 +1404,17 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 }
 
 .budget-item-account.clickable {
-  cursor: pointer;
+  cursor: text;
   padding: 2px 4px;
-  border-radius: 4px;
-  transition: background 0.15s;
+  border-radius: 5px;
+  transition: background 0.12s;
 }
 
-.budget-item-account.clickable:hover {
-  background: var(--background-modifier-hover);
+/* A touch screen keeps the hover after a tap. */
+@media (hover: hover) {
+  .budget-item :is(.budget-item-name, .budget-item-account, .budget-item-amount).clickable:hover {
+    background: color-mix(in srgb, var(--text-normal) 9%, transparent);
+  }
 }
 
 /* Shown only on row hover or focus, so rows without an account stay quiet. */
@@ -1279,14 +1434,14 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   transition: opacity 0.15s, color 0.15s;
 }
 
-.budget-item.row-focused .budget-item-account-empty,
+.budget-item-group.row-focused .budget-item-account-empty,
 .budget-item-list .budget-item button.budget-item-account-empty:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
 
 @media (hover: hover) {
-  .budget-item:hover .budget-item-account-empty {
+  .budget-item-rows:not(.is-dragging) .budget-item:hover .budget-item-account-empty {
     opacity: 1;
     pointer-events: auto;
   }
@@ -1366,19 +1521,21 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
 .budget-item-list .budget-item button.budget-bills-toggle {
   position: relative;
   display: inline-flex;
-  width: 14px;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
   min-width: 0;
+  height: 20px;
   padding: 0;
-  /* Slightly less than the row gap on both sides: a small indent, not a column. */
-  margin: 0 -2px;
-  color: var(--text-accent);
+  margin: 0;
+  color: var(--text-muted);
 }
 
 /* Larger tap target than the chevron itself. */
 .budget-item-list .budget-item button.budget-bills-toggle::after {
   content: "";
   position: absolute;
-  inset: -10px -8px;
+  inset: -8px -6px;
 }
 
 .budget-bills-toggle svg {
@@ -1406,7 +1563,7 @@ button.budget-item-amount-calculated {
 .budget-bill-sheet {
   --budget-bill-font-size: 0.8125rem;
   --budget-bill-cell-height: 30px;
-  margin: 6px 0 12px;
+  margin: 4px 8px 10px;
   overflow: hidden;
   border: 1px solid var(--background-modifier-border-hover, var(--background-modifier-border));
   border-radius: 6px;
@@ -1664,12 +1821,19 @@ input[type="date"].budget-inline-edit-input:focus {
   flex: 0 1 auto;
   min-width: 6ch;
   max-width: 32ch;
+  /* The text stays where it was before the edit. */
+  margin-left: 4px;
+}
+
+.budget-item input[type="text"].budget-inline-edit-input {
+  height: 28px;
 }
 
 .budget-item-tag-input.budget-inline-edit-input {
   width: auto;
   min-width: 4ch;
   max-width: 14ch;
+  margin-left: 6px;
 }
 
 input[type="text"].budget-item-account-input {
@@ -1685,45 +1849,91 @@ input[type="text"].budget-item-account-input {
   padding: 0;
 }
 
-/* Add/Delete Item Styles */
-.budget-item-delete {
-  opacity: 0;
-  pointer-events: none;
-  margin-left: 8px;
-  padding: 2px 6px;
-  font-size: 1rem;
-  font-weight: bold;
-  border: none;
-  border-radius: 4px;
+/* The delete button. Its place is always kept free, so the amount never moves. */
+.budget-item-list .budget-item button.budget-item-delete {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  min-width: 0;
+  height: 32px;
+  margin: 0 0 0 calc(var(--budget-row-delete-space) - 32px);
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
+  box-shadow: none;
   color: var(--text-muted);
   cursor: pointer;
-  transition: all 0.2s;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s, background-color 0.12s, color 0.12s;
 }
 
-.budget-item.row-focused .budget-item-delete {
+.budget-item-delete svg {
+  display: block;
+  width: 17px;
+  height: 17px;
+}
+
+.budget-item-list .budget-item-group.row-focused button.budget-item-delete,
+.budget-item-list .budget-item button.budget-item-delete:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
 
+.budget-item-list .budget-item button.budget-item-delete:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--interactive-accent);
+}
+
+.budget-item-list .budget-item button.budget-item-delete:active {
+  background: #dc2626;
+  color: white;
+}
+
+.budget-item-list.locked .budget-item button.budget-item-delete {
+  visibility: hidden;
+}
+
+/* With a mouse, the handle and the delete button are on the row under it. The
+   selected row has them when the mouse is somewhere else. */
 @media (hover: hover) {
-  .budget-item:hover .budget-item-delete {
+  .budget-flow:not(.mobile-layout) .budget-item-list:not(.locked) .budget-item-rows:not(.is-dragging) .budget-item-group:hover:not(.row-focused, .row-pressed) {
+    background: color-mix(in srgb, var(--text-normal) 5%, var(--background-secondary));
+  }
+
+  .budget-flow:not(.mobile-layout) .budget-item-rows:not(.is-dragging) .budget-item-group:has(+ :hover)::after,
+  .budget-flow:not(.mobile-layout) .budget-item-rows:not(.is-dragging) .budget-item-group:hover::after {
+    opacity: 0;
+  }
+
+  .budget-flow:not(.mobile-layout) .budget-item-rows:not(.is-dragging):hover .budget-item-group.row-focused:not(:hover) :is(.budget-item-drag-handle, .budget-item-delete) {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .budget-flow:not(.mobile-layout) .budget-item-rows:not(.is-dragging) .budget-item-group:hover :is(.budget-item-drag-handle, .budget-item-delete) {
     opacity: 1;
     pointer-events: auto;
   }
+
+  .budget-item-drag-handle:hover {
+    color: var(--text-normal);
+  }
+
+  .budget-item-list .budget-item button.budget-item-delete:hover:not(:active) {
+    background: color-mix(in srgb, #dc2626 24%, transparent);
+    color: color-mix(in srgb, var(--color-red, #dc2626) 75%, var(--text-normal));
+  }
 }
 
-.budget-item-delete:hover {
-  background: #dc2626;
-  color: white;
-}
-
-.budget-item-delete.confirming {
-  background: #dc2626;
-  color: white;
-  font-size: 0.75rem;
-  font-weight: 600;
-  padding: 4px 8px;
+@media (prefers-reduced-motion: reduce) {
+  .budget-item-rows,
+  .budget-item-rows::before,
+  .budget-item-rows *,
+  .budget-item-rows *::after {
+    transition: none !important;
+  }
 }
 
 /* Adding an item. The button selectors are long on purpose, like the ones of the
@@ -2076,44 +2286,6 @@ input[type="text"].budget-item-account-input {
   box-shadow: inset 0 0 0 2px var(--interactive-accent);
 }
 
-/* Drag and Drop Styles */
-.budget-item-drag-handle {
-  cursor: grab;
-  color: var(--text-muted);
-  font-size: 0.875rem;
-  letter-spacing: -2px;
-  padding: 2px 4px;
-  opacity: 0.4;
-  transition: opacity 0.2s;
-  user-select: none;
-  touch-action: none;
-}
-
-@media (hover: hover) {
-  .budget-item:hover .budget-item-drag-handle {
-    opacity: 1;
-  }
-}
-
-.budget-item-drag-handle:active {
-  cursor: grabbing;
-}
-
-.budget-item.dragging {
-  background: var(--background-secondary);
-  border-radius: 4px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  position: relative;
-}
-
-.budget-item.drag-over {
-  /* Items now shift visually during drag, no border indicator needed */
-}
-
-.budget-item[draggable="true"] {
-  cursor: default;
-}
-
 /* Add Category Button */
 .budget-add-category-btn {
   display: block;
@@ -2247,8 +2419,7 @@ input[type="text"].budget-item-account-input {
   }
 }
 
-/* Narrow list pane on desktop: no room for columns, so the account moves under the name.
-   The phone layout below uses the same structure with its own metrics. */
+/* Narrow list. The phone layout below uses the same structure with its own metrics. */
 @container budget-items (max-width: 520px) {
   /* Same three columns, tighter: the Item track is still a fixed share of the
      row, so the Account column starts at the same place in every row. */
@@ -2256,11 +2427,6 @@ input[type="text"].budget-item-account-input {
   .budget-item {
     grid-template-columns: minmax(0, 54%) minmax(0, 1fr) auto;
     column-gap: 6px;
-  }
-
-  .budget-item-left,
-  .budget-item-header-left {
-    gap: 6px;
   }
 
   .budget-item-header .budget-item-sort-btn {
@@ -2285,10 +2451,6 @@ input[type="text"].budget-item-account-input {
     padding: 2px 4px;
     font-size: 0.6875rem;
     white-space: nowrap;
-  }
-
-  .budget-item-list .budget-item button.budget-bills-toggle {
-    margin: 0;
   }
 
   /* No room for the due month. It stays in the note. */
@@ -2319,9 +2481,17 @@ input[type="text"].budget-item-account-input {
     top: 50%;
     right: 0;
     z-index: 20;
-    width: min(13rem, 62cqw);
+    box-sizing: border-box;
+    width: min(10.5rem, 46cqw);
+    padding: 2px 8px;
     transform: translateY(-50%);
+    border-radius: 8px;
     background: var(--background-primary);
+    box-shadow: 0 0 0 1px var(--budget-row-ring), 0 4px 12px rgba(0, 0, 0, 0.25);
+  }
+
+  .budget-item .budget-item-account-cell.is-editing input[type="text"].budget-item-account-input {
+    border-bottom: 0;
   }
 
   .budget-item-account-cell.is-editing .budget-account-suggest-list {
@@ -2330,45 +2500,63 @@ input[type="text"].budget-item-account-input {
   }
 }
 
-/* Phone in portrait: the Item column is too small for name plus tag chip.
-   The tag is a color dot after the name, so the name gets the room. The
-   selected row shows the chip again (cut to a fixed width). */
+/* Phone in portrait: the Item column is too small for name plus tag chip. The tag
+   is a color dot before the name, and a lit row shows the chip after the name. */
 @container budget-items (max-width: 440px) {
-  .budget-item .budget-item-tag {
-    max-width: 11ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .budget-item-dot {
+    opacity: 1;
   }
 
-  .budget-item:not(.row-focused) .budget-item-tag {
-    position: relative;
-    box-sizing: border-box;
-    flex: 0 0 auto;
-    width: 0.625rem;
-    height: 0.625rem;
-    max-width: none;
-    padding: 0;
-    border-radius: 50%;
-    overflow: visible;
-    font-size: 0;
-    letter-spacing: 0;
-    /* Ring: keeps a dark tag color visible on a dark background. */
-    box-shadow: 0 0 0 1px var(--background-modifier-border-hover, rgba(128, 128, 128, 0.5));
+  .budget-item-drag-handle {
+    scale: 0.4;
   }
 
-  /* Larger tap target than the dot itself. */
-  .budget-item:not(.row-focused) .budget-item-tag.clickable::after {
-    content: "";
-    position: absolute;
-    inset: -12px -8px -12px -4px;
+  .budget-item-group:is(.row-focused, .dragging) .budget-item-dot {
+    opacity: 0;
+    scale: 0.3;
   }
 
-  /* The drag handle and delete button take room only in the selected row (and
-     in the row being dragged). Other rows give that room to the columns. */
-  .budget-item:not(.row-focused):not(.dragging) .budget-item-drag-handle,
-  .budget-item:not(.row-focused):not(.dragging) .budget-item-delete,
-  .budget-item-header .budget-item-header-spacer.budget-item-header-spacer {
-    display: none;
+  .budget-item-group:is(.row-focused, .dragging) .budget-item-drag-handle {
+    scale: 1;
+  }
+
+  .budget-item-group:not(.row-focused) .budget-item-tag {
+    max-width: 0;
+    margin-left: 0;
+    padding-inline: 0;
+    opacity: 0;
+    scale: 0.7;
+  }
+
+  .budget-item-group .budget-item-tag {
+    max-width: 14ch;
+    transform-origin: left;
+    transition: max-width var(--budget-row-time) var(--budget-row-ease), padding var(--budget-row-time), margin var(--budget-row-time),
+      opacity 0.1s, scale var(--budget-row-time) var(--budget-row-ease);
+  }
+
+  @media (hover: hover) {
+    .budget-flow:not(.mobile-layout) .budget-item-rows:not(.is-dragging) .budget-item-group:hover .budget-item-dot {
+      opacity: 0;
+      scale: 0.3;
+    }
+
+    .budget-flow:not(.mobile-layout) .budget-item-rows:not(.is-dragging) .budget-item-group:hover .budget-item-drag-handle {
+      scale: 1;
+    }
+
+    .budget-flow:not(.mobile-layout) .budget-item-rows:not(.is-dragging) .budget-item-group:hover .budget-item-tag {
+      max-width: 14ch;
+      margin-left: 6px;
+      padding-inline: 6px;
+      opacity: 1;
+      scale: 1;
+    }
+
+    .budget-flow:not(.mobile-layout) .budget-item-rows:not(.is-dragging):hover .budget-item-group.row-focused:not(:hover) .budget-item-dot {
+      opacity: 1;
+      scale: 1;
+    }
   }
 }
 
@@ -2383,6 +2571,8 @@ input[type="text"].budget-item-account-input {
   .budgetbase-dashboard-root {
     --budget-mobile-outer-gutter: 2px;
     padding: 8px var(--budget-mobile-outer-gutter);
+    /* Room beside the rows for the one that is lifted: the layout below clips. */
+    margin-inline: -8px;
   }
 
   .budget-flow.mobile-layout {
@@ -2390,32 +2580,7 @@ input[type="text"].budget-item-account-input {
     --budget-mobile-bottom-offset: calc(
       var(--budget-mobile-bottom-safe) + var(--budget-mobile-bottom-buffer)
     );
-    --budget-row-edge-gutter: 3px;
-    --budget-row-control-visual-size: 14px;
-    --budget-row-control-hit-width: 18px;
-    --budget-row-column-gap: 6px;
-    --budget-row-control-gap: 2px;
-    --budget-row-min-hit-height: 18px;
-    --budget-toggle-text-min: 0.68rem;
-    --budget-toggle-text-max: 0.84rem;
-    --budget-row-text-min: 0.76rem;
-    --budget-row-text-max: 0.98rem;
-    --budget-amount-text-min: 0.72rem;
-    --budget-amount-text-max: 0.9rem;
-    --budget-tag-text-min: 0.52rem;
-    --budget-tag-text-max: 0.6rem;
-    --budget-account-text-min: 0.6rem;
-    --budget-account-text-max: 0.8rem;
-    --budget-tag-pad-y-min: 1px;
-    --budget-tag-pad-y-max: 2px;
-    --budget-tag-pad-x-min: 3px;
-    --budget-tag-pad-x-max: 5px;
-    --budget-row-vpad-min: 0px;
-    --budget-row-vpad-max: 1px;
-    --budget-drag-handle-font-size: 0.9rem;
-    --budget-delete-font-size: 0.86rem;
-    --budget-delete-confirm-font-size: 0.68rem;
-    --budget-delete-confirm-width: 56px;
+    padding-inline: 8px;
     overflow-x: hidden;
     overflow-x: clip;
     padding-top: 0;
@@ -2637,16 +2802,19 @@ input[type="text"].budget-item-account-input {
     border-radius: 3px;
   }
 
+  /* A selected row grows to the size of a finger. */
   .budget-flow.mobile-layout .budget-item-list {
-    overflow-x: hidden;
-    overflow-x: clip;
+    --budget-row-height: calc(16px + 18px * var(--budget-mobile-scale));
+    --budget-row-height-selected: max(46px, calc(30px + 18px * var(--budget-mobile-scale)));
+    --budget-row-pad-start: 6px;
+    --budget-row-pad-end: 2px;
+    --budget-row-delete-space: 0px;
+    --budget-row-tint-amount: 18%;
+    --budget-row-sink: 0.993;
   }
 
-  /* A touch screen with room (tablet, landscape) keeps the columns. The header and
-     the rows share the gutter and gap so the labels stay in line. */
-  .budget-flow.mobile-layout .budget-item-header {
-    column-gap: calc(12px * var(--budget-mobile-scale));
-    padding: 0 var(--budget-row-edge-gutter) 4px;
+  .budget-flow.mobile-layout .budget-item-group.row-focused .budget-item {
+    min-height: var(--budget-row-height-selected);
   }
 
   .budget-flow.mobile-layout .budget-item-header .budget-item-sort-btn {
@@ -2654,72 +2822,16 @@ input[type="text"].budget-item-account-input {
     font-size: clamp(0.56rem, calc(0.6875rem * var(--budget-mobile-scale)), 0.75rem);
   }
 
-  .budget-flow.mobile-layout .budget-item {
-    column-gap: calc(12px * var(--budget-mobile-scale));
-    align-items: center;
-    align-content: center;
-    min-height: max(calc(32px * var(--budget-mobile-scale)), var(--budget-row-min-hit-height));
-    padding: clamp(
-      var(--budget-row-vpad-min),
-      calc(5px * var(--budget-mobile-scale)),
-      var(--budget-row-vpad-max)
-    ) var(--budget-row-edge-gutter);
-  }
-
-  .budget-flow.mobile-layout .budget-item-left {
-    min-width: 0;
-    overflow: hidden;
-  }
-
-  .budget-flow.mobile-layout .budget-item-right {
-    min-width: max-content;
-    gap: var(--budget-row-control-gap);
-  }
-
   .budget-flow.mobile-layout .budget-item-account,
   .budget-flow.mobile-layout .budget-item button.budget-item-account-empty {
-    font-size: clamp(
-      var(--budget-amount-text-min),
-      calc(0.88rem * var(--budget-mobile-scale)),
-      var(--budget-amount-text-max)
-    );
+    font-size: calc(0.594rem + 0.188rem * var(--budget-mobile-scale));
   }
 
-  /* Narrow list (phone in portrait): the same columns with smaller account text. */
   @container budget-items (max-width: 520px) {
-    .budget-flow.mobile-layout .budget-item-header,
-    .budget-flow.mobile-layout .budget-item {
-      column-gap: var(--budget-row-column-gap);
-    }
-
-    .budget-flow.mobile-layout .budget-item-account,
-    .budget-flow.mobile-layout .budget-item button.budget-item-account-empty {
-      font-size: clamp(
-        var(--budget-account-text-min),
-        calc(0.7rem * var(--budget-mobile-scale)),
-        var(--budget-account-text-max)
-      );
-    }
-  }
-
-  @container budget-items (max-width: 440px) {
-    .budget-flow.mobile-layout .budget-item .budget-item-tag {
-      max-width: 11ch;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .budget-flow.mobile-layout .budget-item-header .budget-item-header-spacer {
-      display: none;
-    }
-
-    .budget-flow.mobile-layout .budget-item:not(.row-focused) .budget-item-tag {
-      width: calc(0.625rem * var(--budget-mobile-scale));
-      height: calc(0.625rem * var(--budget-mobile-scale));
-      max-width: none;
-      padding: 0;
-      overflow: visible;
-      font-size: 0;
+    .budget-flow.mobile-layout .budget-item-group {
+      --budget-row-tint-amount: 21%;
+      --budget-row-lift: 1.03;
+      --budget-row-sink: 0.985;
     }
   }
 
@@ -2729,44 +2841,16 @@ input[type="text"].budget-item-account-input {
   }
 
   .budget-flow.mobile-layout .budget-item-name {
-    display: block;
-    flex: 0 1 auto;
-    min-width: 0;
-    font-size: clamp(
-      var(--budget-row-text-min),
-      calc(0.96rem * var(--budget-mobile-scale)),
-      var(--budget-row-text-max)
-    );
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    font-size: calc(0.656rem + 0.313rem * var(--budget-mobile-scale));
   }
 
   .budget-flow.mobile-layout .budget-item-tag {
-    flex-shrink: 0;
-    white-space: nowrap;
-    font-size: clamp(
-      var(--budget-tag-text-min),
-      calc(0.66rem * var(--budget-mobile-scale)),
-      var(--budget-tag-text-max)
-    );
-    padding: clamp(
-      var(--budget-tag-pad-y-min),
-      calc(2px * var(--budget-mobile-scale)),
-      var(--budget-tag-pad-y-max)
-    ) clamp(
-      var(--budget-tag-pad-x-min),
-      calc(6px * var(--budget-mobile-scale)),
-      var(--budget-tag-pad-x-max)
-    );
+    font-size: calc(0.56rem + 0.06rem * var(--budget-mobile-scale));
+    padding-block: 1px;
   }
 
   .budget-flow.mobile-layout .budget-item-amount {
-    font-size: clamp(
-      var(--budget-amount-text-min),
-      calc(0.92rem * var(--budget-mobile-scale)),
-      var(--budget-amount-text-max)
-    );
+    font-size: calc(0.625rem + 0.313rem * var(--budget-mobile-scale));
   }
 
   .budget-flow.mobile-layout .budget-item button.budget-item-amount-calculated {
@@ -2784,58 +2868,30 @@ input[type="text"].budget-item-account-input {
     font-size: max(16px, var(--budget-bill-font-size));
   }
 
-  .budget-flow.mobile-layout .budget-item-drag-handle {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-    width: var(--budget-row-control-visual-size);
-    height: var(--budget-row-control-visual-size);
-    min-width: var(--budget-row-control-visual-size);
-    min-height: var(--budget-row-control-visual-size);
-    padding: 0;
-    font-size: var(--budget-drag-handle-font-size);
+  /* The delete button slides in, and the amount moves over for it. */
+  .budget-flow.mobile-layout .budget-item button.budget-item-delete {
+    width: 0;
+    height: 0;
+    margin: 0;
+    overflow: hidden;
+    border-radius: 9px;
+    color: color-mix(in srgb, var(--color-red, #dc2626) 75%, var(--text-normal));
+    visibility: hidden;
+    transition: width var(--budget-row-time) var(--budget-row-ease), height var(--budget-row-time) var(--budget-row-ease),
+      margin var(--budget-row-time) var(--budget-row-ease), opacity 0.1s, background-color 0.08s;
   }
 
-  .budget-flow.mobile-layout .budget-item-drag-handle::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: calc((var(--budget-row-control-hit-width) - var(--budget-row-control-visual-size)) / -2);
-    right: calc((var(--budget-row-control-hit-width) - var(--budget-row-control-visual-size)) / -2);
+  .budget-flow.mobile-layout .budget-item-group.row-focused button.budget-item-delete {
+    width: 38px;
+    height: 36px;
+    margin: 0 3px 0 6px;
+    background: color-mix(in srgb, var(--background-primary) 40%, transparent);
+    visibility: visible;
   }
 
-  .budget-flow.mobile-layout .budget-item-delete {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-    width: var(--budget-row-control-visual-size);
-    height: var(--budget-row-control-visual-size);
-    min-width: var(--budget-row-control-visual-size);
-    min-height: var(--budget-row-control-visual-size);
-    margin-left: 3px;
-    padding: 0;
-    font-size: var(--budget-delete-font-size);
-    border-radius: 7px;
-  }
-
-  .budget-flow.mobile-layout .budget-item-delete::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: calc((var(--budget-row-control-hit-width) - var(--budget-row-control-visual-size)) / -2);
-    right: calc((var(--budget-row-control-hit-width) - var(--budget-row-control-visual-size)) / -2);
-  }
-
-  .budget-flow.mobile-layout .budget-item-delete.confirming {
-    min-width: var(--budget-delete-confirm-width);
-    min-height: var(--budget-row-control-visual-size);
-    padding: 0 8px;
-    font-size: var(--budget-delete-confirm-font-size);
-    line-height: 1;
+  .budget-flow.mobile-layout .budget-item-group.row-focused button.budget-item-delete:active {
+    background: #dc2626;
+    color: white;
   }
 
   .budget-flow.mobile-layout .budget-item-name-input,

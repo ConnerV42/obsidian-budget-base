@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { h } from 'preact';
 import { useState } from 'preact/hooks';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/preact';
 import type { BudgetItem, BudgetItemField } from '../parser';
 import type { ItemSortOption } from '../sorting';
@@ -22,15 +22,22 @@ interface Spies {
   onItemUpdate: (index: number, field: BudgetItemField, value: string | number) => void;
   onAddItem: (tag: string, name: string, amount: number, account?: string) => void;
   onSortItems: (sortBy: ItemSortOption) => void;
+  onDeleteItem: (index: number) => void;
+  onReorderItem: (fromIndex: number, toIndex: number) => void;
 }
 
 function makeSpies() {
   return {
     onItemUpdate: vi.fn<Spies['onItemUpdate']>(),
     onAddItem: vi.fn<Spies['onAddItem']>(),
-    onSortItems: vi.fn<Spies['onSortItems']>()
+    onSortItems: vi.fn<Spies['onSortItems']>(),
+    onDeleteItem: vi.fn<Spies['onDeleteItem']>(),
+    onReorderItem: vi.fn<Spies['onReorderItem']>()
   };
 }
+
+// The note is read again after a save, so every item is a new object then.
+const reread = (items: BudgetItem[]) => items.map((item) => ({ ...item }));
 
 // Mirrors BudgetView: the list is controlled, and updates go through the same helpers.
 function ItemListHarness({
@@ -60,8 +67,18 @@ function ItemListHarness({
         spies.onAddItem(tag, name, amount, account);
         setItems((prev) => [...prev, createBudgetItem(tag, name, amount, account, bills)]);
       }}
-      onDeleteItem={() => {}}
-      onReorderItem={() => {}}
+      onDeleteItem={(index) => {
+        spies.onDeleteItem(index);
+        setItems((prev) => reread(prev.filter((_, i) => i !== index)));
+      }}
+      onReorderItem={(from, to) => {
+        spies.onReorderItem(from, to);
+        setItems((prev) => {
+          const next = [...prev];
+          next.splice(to, 0, ...next.splice(from, 1));
+          return reread(next);
+        });
+      }}
       onSortItems={spies.onSortItems}
     />
   );
@@ -363,6 +380,246 @@ describe('ItemList keyboard order', () => {
 
     expect(spies.onItemUpdate).toHaveBeenLastCalledWith(1, 'account', 'Cash');
     expect(container.querySelector<HTMLInputElement>('.budget-item-input')?.value).toBe('200');
+  });
+});
+
+const nameOf = (row: Element | null | undefined) =>
+  row?.querySelector('.budget-item-name')?.textContent
+  ?? row?.querySelector<HTMLInputElement>('.budget-item-name-input')?.value;
+
+function renderRows(props: Parameters<typeof renderList>[0] = {}) {
+  const view = renderList(props);
+  const rowsEl = view.container.querySelector<HTMLElement>('.budget-item-rows')!;
+  return {
+    ...view,
+    rowsEl,
+    names: () => view.rows().map(nameOf),
+    selected: () => nameOf(view.container.querySelector('.budget-item-group.row-focused')),
+    press: (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(rowsEl, { key, ...init })
+  };
+}
+
+describe('ItemList delete', () => {
+  it('deletes with one click and keeps another row selected', () => {
+    const { rows, names, selected, spies } = renderRows();
+
+    fireEvent.click(rows()[3]);
+    fireEvent.click(within(rows()[0]).getByRole('button', { name: 'Delete Rent' }));
+
+    expect(spies.onDeleteItem.mock.calls).toEqual([[0]]);
+    expect(names()).toEqual(['Savings', 'Music', 'Power']);
+    expect(selected()).toBe('Power');
+  });
+
+  it('ignores the second half of a double click, which would hit the next row', () => {
+    const { rows, spies } = renderRows();
+
+    fireEvent.click(within(rows()[0]).getByRole('button', { name: 'Delete Rent' }), { detail: 1 });
+    fireEvent.click(within(rows()[0]).getByRole('button', { name: 'Delete Savings' }), { detail: 2 });
+
+    expect(spies.onDeleteItem).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ItemList delete during an edit', () => {
+  it('saves the open edit on its own row before the rows move up', () => {
+    const { rows, names, container, spies } = renderRows();
+
+    fireEvent.click(rows()[2].querySelector('.budget-item-name')!);
+    typeInto(container.querySelector<HTMLInputElement>('.budget-item-name-input')!, 'Radio');
+    // A tap on a button does not take the focus from the input on an iPhone.
+    fireEvent.click(within(rows()[0]).getByRole('button', { name: 'Delete Rent' }));
+
+    expect(spies.onItemUpdate.mock.calls).toEqual([[2, 'name', 'Radio']]);
+    expect(spies.onDeleteItem.mock.calls).toEqual([[0]]);
+    expect(names()).toEqual(['Savings', 'Radio', 'Power']);
+    expect(container.querySelector('.budget-inline-edit-input')).toBeNull();
+  });
+});
+
+describe('ItemList keys', () => {
+  it('selects with the arrow keys and stops at the ends', () => {
+    const { press, selected } = renderRows();
+
+    press('ArrowDown');
+    expect(selected()).toBe('Rent');
+    press('ArrowUp');
+    expect(selected()).toBe('Rent');
+    for (let i = 0; i < 9; i++) press('ArrowDown');
+    expect(selected()).toBe('Power');
+    press('Escape');
+    expect(selected()).toBeUndefined();
+  });
+
+  it('moves the selected row with Alt and an arrow key', () => {
+    const { press, rows, names, selected, spies } = renderRows();
+
+    press('ArrowDown', { altKey: true });
+    expect(spies.onReorderItem).not.toHaveBeenCalled();
+
+    fireEvent.click(rows()[0]);
+    press('ArrowUp', { altKey: true });
+    press('ArrowDown', { altKey: true });
+    press('ArrowDown', { altKey: true });
+
+    expect(spies.onReorderItem.mock.calls).toEqual([[0, 1], [1, 2]]);
+    expect(names()).toEqual(['Savings', 'Music', 'Rent', 'Power']);
+    expect(selected()).toBe('Rent');
+  });
+
+  it('deletes the selected row, selects the next one, and stops while the key is held', () => {
+    const { press, rows, names, selected, spies } = renderRows();
+
+    press('Delete');
+    expect(spies.onDeleteItem).not.toHaveBeenCalled();
+
+    fireEvent.click(rows()[1]);
+    press('Delete');
+    expect(names()).toEqual(['Rent', 'Music', 'Power']);
+    expect(selected()).toBe('Music');
+
+    press('Backspace', { repeat: true });
+    expect(names()).toHaveLength(3);
+  });
+
+  it('edits the name with Enter, and the keys then belong to the input', () => {
+    const { press, rows, container, spies } = renderRows();
+
+    fireEvent.click(rows()[1]);
+    press('Enter');
+    const input = container.querySelector<HTMLInputElement>('.budget-item-name-input')!;
+    expect(input.value).toBe('Savings');
+
+    fireEvent.keyDown(input, { key: 'Backspace' });
+    fireEvent.keyDown(input, { key: 'ArrowDown', altKey: true });
+    expect(spies.onDeleteItem).not.toHaveBeenCalled();
+    expect(spies.onReorderItem).not.toHaveBeenCalled();
+
+    typeInto(input, 'Cushion');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(spies.onItemUpdate).toHaveBeenCalledWith(1, 'name', 'Cushion');
+    expect(document.activeElement?.classList.contains('budget-item-rows')).toBe(true);
+  });
+
+  it('does nothing when the list is locked', () => {
+    const { press, spies, selected } = renderRows({ disabled: true });
+
+    press('ArrowDown');
+    press('Delete');
+    expect(selected()).toBeUndefined();
+    expect(spies.onDeleteItem).not.toHaveBeenCalled();
+  });
+});
+
+describe('ItemList drag', () => {
+  const ROW_HEIGHT = 40;
+
+  // jsdom has no layout, so each row gets its place from its order.
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(ROW_HEIGHT);
+    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      const groups = Array.from(this.parentElement?.querySelectorAll('.budget-item-group') ?? []);
+      return Math.max(0, groups.indexOf(this)) * ROW_HEIGHT;
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const at = (clientY: number, pointerType = 'mouse') =>
+    ({ clientX: 100, clientY, pointerType, pointerId: 1, isPrimary: true, button: 0 });
+  const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+
+  it('moves a row with the mouse from any part of it, and keeps it selected', () => {
+    const { rows, names, selected, spies, container } = renderRows();
+    const name = rows()[0].querySelector<HTMLElement>('.budget-item-name')!;
+
+    fireEvent.pointerDown(name, at(20));
+    fireEvent.pointerMove(document, at(24));
+    expect(container.querySelector('.dragging')).toBeNull();
+    fireEvent.pointerMove(document, at(105));
+    expect(nameOf(container.querySelector('.dragging'))).toBe('Rent');
+
+    fireEvent.pointerUp(document, at(105));
+    fireEvent.click(name); // The browser sends this after the drag.
+
+    expect(spies.onReorderItem.mock.calls).toEqual([[0, 2]]);
+    expect(names()).toEqual(['Savings', 'Music', 'Rent', 'Power']);
+    expect(selected()).toBe('Rent');
+    expect(container.querySelector('.budget-item-name-input')).toBeNull();
+    expect(container.querySelector('.dragging, .is-dragging')).toBeNull();
+    expect(Array.from(container.querySelectorAll<HTMLElement>('.budget-item-group')).every((row) => !row.style.translate))
+      .toBe(true);
+  });
+
+  it('does not edit after the second of two quick drags', () => {
+    const { rows, spies, container } = renderRows();
+    const drag = (index: number, from: number, to: number, ms: number) => {
+      const name = rows()[index].querySelector<HTMLElement>('.budget-item-name')!;
+      fireEvent.pointerDown(name, at(from));
+      fireEvent.pointerMove(document, at(to));
+      wait(ms);
+      fireEvent.pointerUp(document, at(to));
+      fireEvent.click(name);
+    };
+
+    drag(0, 20, 65, 0);
+    wait(100);
+    drag(2, 100, 145, 250);
+
+    expect(spies.onReorderItem.mock.calls).toEqual([[0, 1], [2, 3]]);
+    expect(container.querySelector('.budget-item-name-input')).toBeNull();
+  });
+
+  it('picks a row up after a finger rests on it, but not while the finger scrolls', () => {
+    const { rows, spies, container } = renderRows();
+
+    fireEvent.pointerDown(rows()[1], at(60, 'touch'));
+    fireEvent.pointerMove(document, at(90, 'touch'));
+    wait(400);
+    fireEvent.pointerMove(document, at(160, 'touch'));
+    expect(container.querySelector('.dragging')).toBeNull();
+    fireEvent.pointerUp(document, at(160, 'touch'));
+    expect(spies.onReorderItem).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(rows()[1], at(60, 'touch'));
+    wait(60);
+    expect(nameOf(container.querySelector('.row-pressed'))).toBe('Savings');
+    wait(300);
+    expect(nameOf(container.querySelector('.dragging'))).toBe('Savings');
+    fireEvent.pointerMove(document, at(20, 'touch'));
+    fireEvent.pointerUp(document, at(20, 'touch'));
+    expect(spies.onReorderItem.mock.calls).toEqual([[1, 0]]);
+  });
+
+  it('puts the row back when the system takes the touch away', () => {
+    const { rows, names, spies, container } = renderRows();
+    const handle = rows()[0].querySelector('.budget-item-drag-handle')!;
+
+    fireEvent.pointerDown(handle, at(20, 'touch'));
+    fireEvent.pointerMove(document, at(140, 'touch'));
+    fireEvent.pointerCancel(document, at(140, 'touch'));
+
+    expect(spies.onReorderItem).not.toHaveBeenCalled();
+    expect(names()).toEqual(['Rent', 'Savings', 'Music', 'Power']);
+    expect(container.querySelector('.dragging, .is-dragging')).toBeNull();
+    expect(rows()[0].parentElement?.style.translate).toBe('');
+  });
+
+  it('puts the row back when a second finger lands', () => {
+    const { rows, spies, container } = renderRows();
+
+    fireEvent.pointerDown(rows()[0], at(20, 'touch'));
+    wait(350);
+    fireEvent.pointerMove(document, at(140, 'touch'));
+    fireEvent.pointerDown(rows()[3], { ...at(150, 'touch'), pointerId: 2, isPrimary: false });
+    fireEvent.pointerUp(document, at(140, 'touch'));
+
+    expect(spies.onReorderItem).not.toHaveBeenCalled();
+    expect(container.querySelector('.dragging, .is-dragging')).toBeNull();
   });
 });
 
