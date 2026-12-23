@@ -14,6 +14,8 @@ import { BudgetHeader } from './BudgetHeader';
 import { ItemList } from './ItemList';
 import { AllocationPieChart } from './AllocationPieChart';
 import type { ChartGroupBy } from '../chartGroups';
+import { UndoBar, useUndoNotice } from './UndoBar';
+import { EMPTY_UNDO_STATE, UndoState } from '../undo';
 import { normalizeTag, normalizeTagColorMap } from '../tagUtils';
 import { BudgetConflictState, ConflictResolutionStrategy } from '../services/budgetPersistence';
 import {
@@ -35,6 +37,9 @@ interface BudgetViewProps {
   onMobileUiScaleChange: (scale: number) => void;
   conflictState?: BudgetConflictState | null;
   onResolveConflict?: (strategy: ConflictResolutionStrategy) => Promise<void> | void;
+  undoState?: UndoState;
+  onUndo?: (stepId: number) => void;
+  onRedo?: (stepId: number) => void;
 }
 
 type MobilePanel = 'list' | 'chart';
@@ -184,11 +189,14 @@ const clampChartSize = (size?: number): number => {
 
 export function BudgetView({
   data,
-  onUpdate,
+  onUpdate: saveUpdate,
   mobileUiScale,
   onMobileUiScaleChange,
   conflictState = null,
-  onResolveConflict
+  onResolveConflict,
+  undoState = EMPTY_UNDO_STATE,
+  onUndo,
+  onRedo
 }: BudgetViewProps) {
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('list');
   const [isMobileLayout, setIsMobileLayout] = useState<boolean>(() => {
@@ -205,6 +213,15 @@ export function BudgetView({
   const [isInspectOpen, setIsInspectOpen] = useState(false);
   const [activeConflictAction, setActiveConflictAction] = useState<ConflictResolutionStrategy | null>(null);
   const [mobileScale, setMobileScale] = useState(() => normalizeMobileUiScale(mobileUiScale));
+
+  const undoNotice = useUndoNotice({ state: undoState, showEveryChange: isMobileLayout, onUndo, onRedo });
+  // The add card shows the notice for its own items, where the bar would cover it.
+  const lastChangeIsAddRef = useRef(false);
+
+  const onUpdate: BudgetViewProps['onUpdate'] = (update) => {
+    lastChangeIsAddRef.current = false;
+    saveUpdate(update);
+  };
 
   const flowBodyRef = useRef<HTMLDivElement>(null);
   const chartPaneRef = useRef<HTMLDivElement>(null);
@@ -483,7 +500,8 @@ export function BudgetView({
 
   const handleAddItem = (tag: string, name: string, amount: number, account?: string, bills?: BudgetBill[]) => {
     if (allocationsLocked) return;
-    onUpdate((prev) => {
+    lastChangeIsAddRef.current = true;
+    saveUpdate((prev) => {
       const prevItems = flattenItems(prev);
       const newItems = [...prevItems, createBudgetItem(tag, name, amount, account, bills)];
       return {
@@ -783,6 +801,8 @@ export function BudgetView({
               onDeleteItem={handleDeleteItem}
               onReorderItem={handleReorderItem}
               onSortItems={handleSortItems}
+              restoreCount={undoState.restoreCount}
+              addUndoNotice={lastChangeIsAddRef.current ? undoNotice : null}
             />
           </div>
         )}
@@ -821,6 +841,8 @@ export function BudgetView({
           </div>
         )}
       </div>
+
+      <UndoBar notice={undoNotice} />
     </div>
   );
 }

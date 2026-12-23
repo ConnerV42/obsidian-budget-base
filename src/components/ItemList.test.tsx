@@ -70,7 +70,7 @@ function ItemListHarness({
 function renderList(props: { initialItems?: BudgetItem[]; disabled?: boolean } = {}) {
   const spies = makeSpies();
   const view = render(<ItemListHarness spies={spies} {...props} />);
-  const rows = () => Array.from(view.container.querySelectorAll<HTMLElement>('.budget-item:not(.budget-item-adding)'));
+  const rows = () => Array.from(view.container.querySelectorAll<HTMLElement>('.budget-item'));
   const accountInput = () => view.container.querySelector<HTMLInputElement>('.budget-item-account-input');
   return { ...view, spies, rows, accountInput };
 }
@@ -366,45 +366,135 @@ describe('ItemList keyboard order', () => {
   });
 });
 
-describe('ItemList add row', () => {
-  const openAddRow = (container: Element) => {
-    fireEvent.click(screen.getByRole('button', { name: '+ Add item' }));
-    return within(container.querySelector<HTMLElement>('.budget-item-adding')!);
-  };
+describe('ItemList add card', () => {
+  const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name });
+  const card = () => screen.queryByRole('group', { name: 'New item' });
+  const picker = (title: 'Tag' | 'Account') => within(screen.getByRole('group', { name: title }));
+  const labels = (title: 'Tag' | 'Account') => picker(title).getAllByRole('button').map((chip) => chip.textContent);
+  const selected = (title: 'Tag' | 'Account') =>
+    picker(title).getAllByRole('button').filter((chip) => chip.getAttribute('aria-pressed') === 'true')
+      .map((chip) => chip.textContent);
+  const choose = (title: 'Tag' | 'Account', label: string) =>
+    fireEvent.click(picker(title).getByRole('button', { name: label }));
+  const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+  const press = (label: string, key: string) => fireEvent.keyDown(field(label), { key });
 
-  it('passes the account of the new item', () => {
-    const { container, spies, rows } = renderList();
-    const addRow = openAddRow(container);
+  function openCard(props: Parameters<typeof renderList>[0] = {}) {
+    const view = renderList(props);
+    fireEvent.click(button('+ Add item'));
+    return view;
+  }
 
-    typeInto(addRow.getByPlaceholderText('Item name') as HTMLInputElement, 'Phone');
-    typeInto(addRow.getByPlaceholderText('Account') as HTMLInputElement, ' Credit  Card ');
-    typeInto(addRow.getByPlaceholderText('0') as HTMLInputElement, '50');
-    fireEvent.keyDown(addRow.getByPlaceholderText('0'), { key: 'Enter' });
+  it('starts empty on the name, with no tag and no account', () => {
+    openCard();
 
-    expect(spies.onAddItem.mock.calls).toEqual([['Item', 'Phone', 50, 'Credit Card']]);
-    expect(rows()).toHaveLength(ITEMS.length + 1);
-    expect(rows()[ITEMS.length].querySelector('.budget-item-account')?.textContent).toBe('Credit Card');
+    expect(document.activeElement).toBe(field('Item name'));
+    expect(field('Item name').value).toBe('');
+    expect(field('Amount').value).toBe('');
+    expect(labels('Tag')).toEqual(['Bill', 'Sub', 'Vault', '+ New']);
+    expect(labels('Account')).toEqual(['No account', 'Checking', 'Credit Card', '+ New']);
+    expect(selected('Tag')).toEqual([]);
+    expect(selected('Account')).toEqual(['No account']);
+    expect(button('Add item').disabled).toBe(true);
   });
 
-  it('fills the account from a suggestion and omits it when left empty', () => {
-    const { container, spies } = renderList();
-    let addRow = openAddRow(container);
+  it('adds the item, stays open, and keeps the tag and account for the next one', () => {
+    const { spies, rows } = openCard();
 
-    const accountField = addRow.getByPlaceholderText('Account') as HTMLInputElement;
-    fireEvent.focus(accountField);
-    typeInto(accountField, 'che');
-    fireEvent.pointerDown(addRow.getByRole('option', { name: 'Checking' }));
-    expect(accountField.value).toBe('Checking');
-    expect(addRow.queryByRole('listbox')).toBeNull();
+    typeInto(field('Item name'), ' Trash ');
+    typeInto(field('Amount'), '$1,050');
+    choose('Tag', 'Sub');
+    choose('Account', 'Credit Card');
+    fireEvent.click(button('Add item'));
 
-    typeInto(addRow.getByPlaceholderText('Item name') as HTMLInputElement, 'Water');
-    fireEvent.keyDown(accountField, { key: 'Enter' });
-    expect(spies.onAddItem).toHaveBeenLastCalledWith('Item', 'Water', 0, 'Checking');
+    expect(spies.onAddItem).toHaveBeenLastCalledWith('Sub', 'Trash', 1050, 'Credit Card');
+    expect(rows()[ITEMS.length].querySelector('.budget-item-account')?.textContent).toBe('Credit Card');
+    expect(field('Item name').value).toBe('');
+    expect(field('Amount').value).toBe('');
+    expect(document.activeElement).toBe(field('Item name'));
 
-    addRow = openAddRow(container);
-    typeInto(addRow.getByPlaceholderText('Item name') as HTMLInputElement, 'Gift');
-    fireEvent.keyDown(addRow.getByPlaceholderText('Item name'), { key: 'Enter' });
-    expect(spies.onAddItem).toHaveBeenLastCalledWith('Item', 'Gift', 0, undefined);
+    typeInto(field('Item name'), 'Membership');
+    press('Item name', 'Enter');
+    expect(document.activeElement).toBe(field('Amount'));
+    typeInto(field('Amount'), '50');
+    press('Amount', 'Enter');
+    expect(spies.onAddItem).toHaveBeenLastCalledWith('Sub', 'Membership', 50, 'Credit Card');
+    expect(spies.onAddItem).toHaveBeenCalledTimes(2);
+  });
+
+  it('adds without an account or a tag, and a second tap clears a choice', () => {
+    const { spies } = openCard();
+
+    choose('Tag', 'Bill');
+    choose('Tag', 'Bill');
+    choose('Account', 'Checking');
+    expect(selected('Account')).toEqual(['Checking']);
+    choose('Account', 'Checking');
+    expect(selected('Account')).toEqual(['No account']);
+    choose('Account', 'Checking');
+    choose('Account', 'No account');
+    expect(selected('Account')).toEqual(['No account']);
+
+    typeInto(field('Item name'), 'Gift');
+    fireEvent.click(button('Add item'));
+    expect(spies.onAddItem.mock.calls).toEqual([['Item', 'Gift', 0, undefined]]);
+  });
+
+  it('takes a new tag and a new account, and uses the known spelling', () => {
+    const { spies } = openCard();
+
+    fireEvent.click(button('New tag'));
+    expect(document.activeElement).toBe(field('New tag'));
+    typeInto(field('New tag'), ' garden  tools ');
+    press('New tag', 'Enter');
+    expect(selected('Tag')).toEqual(['Garden tools']);
+    expect(document.activeElement).toBe(field('Item name'));
+
+    fireEvent.click(button('New account'));
+    typeInto(field('New account'), 'checking');
+    act(() => field('New account').blur());
+    expect(selected('Account')).toEqual(['Checking']);
+
+    // Typed text that was not confirmed is used too.
+    fireEvent.click(button('New account'));
+    typeInto(field('New account'), 'Joint  card');
+    typeInto(field('Item name'), 'Trash');
+    fireEvent.click(button('Add item'));
+    expect(spies.onAddItem.mock.calls).toEqual([['Garden tools', 'Trash', 0, 'Joint card']]);
+    expect(selected('Account')).toEqual(['Joint card']);
+  });
+
+  it('drops the new tag on Escape, and the card on the next one', () => {
+    openCard();
+    choose('Tag', 'Bill');
+    fireEvent.click(button('New tag'));
+    typeInto(field('New tag'), 'Mistake');
+    press('New tag', 'Escape');
+    expect(selected('Tag')).toEqual(['Bill']);
+    expect(labels('Tag')).not.toContain('Mistake');
+
+    typeInto(field('Item name'), 'Trash');
+    press('Item name', 'Escape');
+    expect(card()).toBeNull();
+    expect(document.activeElement).toBe(button('+ Add item'));
+
+    fireEvent.click(button('+ Add item'));
+    expect(field('Item name').value).toBe('');
+    expect(selected('Tag')).toEqual(['Bill']);
+  });
+
+  it('keeps the buttons in place while the card is open', () => {
+    openCard();
+    choose('Tag', 'Vault');
+    for (const name of ['One', 'Two', 'Three']) {
+      typeInto(field('Item name'), name);
+      fireEvent.click(button('Add item'));
+    }
+    expect(labels('Tag')).toEqual(['Bill', 'Sub', 'Vault', '+ New']);
+
+    fireEvent.click(button('Close'));
+    fireEvent.click(button('+ Add item'));
+    expect(labels('Tag')).toEqual(['Vault', 'Bill', 'Sub', '+ New']);
   });
 });
 
@@ -497,13 +587,16 @@ describe('ItemList bills', () => {
     expect(cell('Amount of Trash').value).toBe('60.00');
   });
 
-  it('offers smoothed bills in the add row only', () => {
+  it('offers smoothed bills in the add card only', () => {
     const { rows, container } = renderList();
     expect(container.textContent).not.toContain('Smooth');
     expect(container.querySelector('.budget-bills-toggle')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '+ Add item' }));
     fireEvent.click(screen.getByRole('button', { name: /Smooth out bills/ }));
+    expect(screen.queryByLabelText('Amount')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add bills' }));
+    expect(screen.queryByRole('group', { name: 'New item' })).toBeNull();
     const row = rows()[ITEMS.length];
     expect(row.querySelector('.budget-item-name')?.textContent).toBe('Smoothed Bills');
     expect(row.querySelector('.budget-item-tag')?.textContent).toBe('Smoothed');
@@ -523,12 +616,16 @@ describe('ItemList bills', () => {
     expect(amountOf(rows()[ITEMS.length])).toBe('$10');
   });
 
-  it('keeps what was typed in the add row, and an empty sheet can be opened again', () => {
+  it('keeps what was typed in the add card, and an empty sheet can be opened again', () => {
     const { rows } = renderList();
     fireEvent.click(screen.getByRole('button', { name: '+ Add item' }));
-    typeInto(screen.getByPlaceholderText('Item name') as HTMLInputElement, 'Car Costs');
-    typeInto(screen.getByPlaceholderText('Account') as HTMLInputElement, 'Checking');
+    typeInto(screen.getByLabelText<HTMLInputElement>('Item name'), 'Car Costs');
+    fireEvent.click(screen.getByRole('button', { name: 'Checking' }));
     fireEvent.click(screen.getByRole('button', { name: /Smooth out bills/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to a normal row' }));
+    expect(screen.getByLabelText('Amount')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Smooth out bills/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add bills' }));
     const row = rows()[ITEMS.length];
     expect(row.querySelector('.budget-item-name')?.textContent).toBe('Car Costs');
     expect(row.querySelector('.budget-item-account')?.textContent).toBe('Checking');

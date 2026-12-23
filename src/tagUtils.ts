@@ -24,6 +24,13 @@ export function normalizeTagColorMap(
   return normalized;
 }
 
+/** Black or white, whichever reads better on the given `#rrggbb` color. */
+export function getContrastTextColor(bgColor: string): string {
+  const hex = bgColor.replace('#', '');
+  const [r, g, b] = [0, 2, 4].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5 ? '#000000' : '#ffffff';
+}
+
 /**
  * Class for a color that is hard to tell from the background: near black on a
  * dark theme, near white on a light one. styles.css gives it an outline.

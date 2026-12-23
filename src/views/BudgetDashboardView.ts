@@ -1,6 +1,8 @@
-import { FileView } from 'obsidian';
+import { FileView, Scope } from 'obsidian';
 import type { IconName, Menu, TFile, WorkspaceLeaf } from 'obsidian';
 import type { ItemSortOption } from '../sorting';
+import type { UndoState } from '../undo';
+import { isTypingInTextField } from './textFieldFocus';
 import { addBudgetDashboardPaneMenuItems } from './budgetDashboardPaneMenu';
 
 export const BUDGET_DASHBOARD_VIEW_TYPE = 'budgetbase-dashboard';
@@ -19,6 +21,9 @@ export interface BudgetDashboardViewOptions {
   onCreateNextMonth: (file: TFile) => Promise<void> | void;
   canSortItems: (file: TFile) => boolean;
   onSortItems: (file: TFile, sortBy: ItemSortOption) => Promise<void> | void;
+  getUndoState: (file: TFile) => UndoState;
+  onUndo: (file: TFile) => void;
+  onRedo: (file: TFile) => void;
 }
 
 export class BudgetDashboardView extends FileView {
@@ -27,6 +32,9 @@ export class BudgetDashboardView extends FileView {
 
   constructor(leaf: WorkspaceLeaf, private readonly options: BudgetDashboardViewOptions) {
     super(leaf);
+    this.scope = new Scope(this.app.scope);
+    this.scope.register(['Mod'], 'z', () => this.handleHistoryKey(this.options.onUndo));
+    this.scope.register(['Mod', 'Shift'], 'z', () => this.handleHistoryKey(this.options.onRedo));
   }
 
   getViewType(): string {
@@ -83,6 +91,15 @@ export class BudgetDashboardView extends FileView {
       return;
     }
     await this.renderForFile(this.file);
+  }
+
+  // In a text field the keys keep their normal job: undo the typing.
+  private handleHistoryKey(run: (file: TFile) => void): false | undefined {
+    if (!this.file || isTypingInTextField(this.contentEl.ownerDocument.activeElement)) {
+      return undefined;
+    }
+    run(this.file);
+    return false;
   }
 
   private async renderForFile(file: TFile): Promise<void> {

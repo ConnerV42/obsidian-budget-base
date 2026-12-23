@@ -100,7 +100,7 @@ export function sortBudgetData(data: BudgetData, sortBy: ItemSortOption): Budget
     ...data,
     categories: [{
       name: 'Items',
-      items: sortedItems.map((item) => ({ ...item }))
+      items: sortedItems
     }]
   };
 }

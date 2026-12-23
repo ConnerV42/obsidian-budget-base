@@ -103,7 +103,10 @@ export default class BudgetFlowPlugin extends Plugin {
         canSortItems: (file) => this.canSortItemsFromFile(file),
         onSortItems: (file, sortBy) => {
           void this.sortItemsForFilePath(file.path, sortBy);
-        }
+        },
+        getUndoState: (file) => this.budgetPersistence.getUndoState(file.path),
+        onUndo: (file) => this.budgetPersistence.undo(file),
+        onRedo: (file) => this.budgetPersistence.redo(file)
       })
     );
 
@@ -248,6 +251,9 @@ export default class BudgetFlowPlugin extends Plugin {
         onUpdate: (update: BudgetDataUpdate) => {
           void this.budgetPersistence.updateBudgetFile(file, update);
         },
+        undoState: this.budgetPersistence.getUndoState(file.path),
+        onUndo: (stepId: number) => this.budgetPersistence.undo(file, stepId),
+        onRedo: (stepId: number) => this.budgetPersistence.redo(file, stepId),
         onMobileUiScaleChange: (scale: number) => {
           const normalized = normalizeMobileUiScale(scale);
           if (normalized === this.settings.mobileUiScale) return;

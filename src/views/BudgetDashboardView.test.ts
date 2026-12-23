@@ -5,6 +5,13 @@ import {
   type BudgetDashboardPaneMenuFile,
   type BudgetDashboardPaneMenuItem
 } from './budgetDashboardPaneMenu';
+import { EMPTY_UNDO_STATE } from '../undo';
+
+const NO_UNDO = {
+  getUndoState: () => EMPTY_UNDO_STATE,
+  onUndo: vi.fn(),
+  onRedo: vi.fn()
+};
 
 function makeFile(path: string): BudgetDashboardPaneMenuFile {
   return {
@@ -52,6 +59,7 @@ describe('addBudgetDashboardPaneMenuItems', () => {
       menu as unknown as BudgetDashboardPaneMenu,
       null,
       {
+        ...NO_UNDO,
         onOpenSourceNote: vi.fn(),
         canCreateNextMonth: vi.fn(() => true),
         onCreateNextMonth: vi.fn(),
@@ -74,6 +82,7 @@ describe('addBudgetDashboardPaneMenuItems', () => {
       menu as unknown as BudgetDashboardPaneMenu,
       file,
       {
+        ...NO_UNDO,
         onOpenSourceNote,
         canCreateNextMonth,
         onCreateNextMonth: vi.fn(),
@@ -102,6 +111,7 @@ describe('addBudgetDashboardPaneMenuItems', () => {
       menu as unknown as BudgetDashboardPaneMenu,
       file,
       {
+        ...NO_UNDO,
         onOpenSourceNote,
         canCreateNextMonth: () => false,
         onCreateNextMonth: vi.fn(),
@@ -133,6 +143,7 @@ describe('addBudgetDashboardPaneMenuItems', () => {
       menu as unknown as BudgetDashboardPaneMenu,
       file,
       {
+        ...NO_UNDO,
         onOpenSourceNote,
         canCreateNextMonth: () => true,
         onCreateNextMonth,
@@ -163,5 +174,41 @@ describe('addBudgetDashboardPaneMenuItems', () => {
 
     menu.items[0].clickHandler?.({} as unknown as MouseEvent);
     expect(onSortItems).toHaveBeenCalledWith(file, 'amount-desc');
+  });
+
+  it('puts undo and redo first and names the change', () => {
+    const menu = new MockMenu();
+    const file = makeFile('finance/2026-02-budget.md');
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+
+    addBudgetDashboardPaneMenuItems(
+      menu as unknown as BudgetDashboardPaneMenu,
+      file,
+      {
+        onOpenSourceNote: vi.fn(),
+        canCreateNextMonth: () => false,
+        onCreateNextMonth: vi.fn(),
+        canSortItems: () => false,
+        onSortItems: vi.fn(),
+        getUndoState: () => ({
+          undo: { id: 1, label: 'Deleted Rent, $500', major: true },
+          redo: { id: 2, label: 'Added Music', major: false },
+          restoreCount: 1
+        }),
+        onUndo,
+        onRedo
+      }
+    );
+
+    expect(menu.items.map((item) => item.title)).toEqual([
+      'Undo: Deleted Rent, $500',
+      'Redo: Added Music',
+      'Open budget source note'
+    ]);
+    menu.items[0].clickHandler?.({} as unknown as MouseEvent);
+    expect(onUndo).toHaveBeenCalledWith(file);
+    menu.items[1].clickHandler?.({} as unknown as MouseEvent);
+    expect(onRedo).toHaveBeenCalledWith(file);
   });
 });

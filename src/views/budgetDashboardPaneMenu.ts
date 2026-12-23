@@ -1,4 +1,5 @@
 import type { ItemSortOption } from '../sorting';
+import type { UndoState } from '../undo';
 
 export interface BudgetDashboardPaneMenuFile {
   path: string;
@@ -20,6 +21,9 @@ export interface BudgetDashboardPaneMenuOptions<TFile extends BudgetDashboardPan
   onCreateNextMonth: (file: TFile) => Promise<void> | void;
   canSortItems: (file: TFile) => boolean;
   onSortItems: (file: TFile, sortBy: ItemSortOption) => Promise<void> | void;
+  getUndoState: (file: TFile) => UndoState;
+  onUndo: (file: TFile) => void;
+  onRedo: (file: TFile) => void;
 }
 
 export function addBudgetDashboardPaneMenuItems<TFile extends BudgetDashboardPaneMenuFile>(
@@ -33,6 +37,21 @@ export function addBudgetDashboardPaneMenuItems<TFile extends BudgetDashboardPan
 
   const canCreateNextMonth = options.canCreateNextMonth(file);
   const canSortItems = options.canSortItems(file);
+  const { undo, redo } = options.getUndoState(file);
+
+  if (undo) {
+    menu.addItem((item) => item
+      .setTitle(`Undo: ${undo.label}`)
+      .setIcon('undo-2')
+      .onClick(() => options.onUndo(file)));
+  }
+
+  if (redo) {
+    menu.addItem((item) => item
+      .setTitle(`Redo: ${redo.label}`)
+      .setIcon('redo-2')
+      .onClick(() => options.onRedo(file)));
+  }
 
   if (canSortItems) {
     const sortMenuItems: Array<{ title: string; sortBy: ItemSortOption }> = [

@@ -230,12 +230,13 @@ Notes with `compensation.version` 1 or 2 (or no version) applied the tax percent
 ### Interaction
 
 - **Edit amounts** — Click any dollar value to edit inline
-- **Add items** — Click "+ Add item" at the bottom of the list
+- **Add items** — Click "+ Add item" at the bottom of the list, type a name and an amount, and pick a tag and an account. The account is optional. The card stays open for the next item; close it with the ×
 - **Set an account** — Click the Account cell of an item; accounts already used in the note are suggested
-- **Smooth out yearly and quarterly bills** — Click "+ Add item", then **Smooth out bills**. Enter the full amount of each bill and how often it is due; the item amount becomes the monthly total. Click the arrow to open or close the list
+- **Smooth out yearly and quarterly bills** — Click "+ Add item", then **Smooth out bills** and **Add bills**. Enter the full amount of each bill and how often it is due; the item amount becomes the monthly total. Click the arrow to open or close the list
 - **Sort items** — Click a column header (Item, Account, Amount), or use the pane menu (`...`)
 - **Delete items** — Hover and click the × button
 - **Reorder items** — Drag by the ⋮⋮ handle
+- **Undo** — Use the bar that names the change, `Cmd/Ctrl+Z` and `Cmd/Ctrl+Shift+Z`, or the pane menu (`...`). Undo covers the changes since Obsidian started, until something else changes the note
 - **Open chart on mobile** — Tap the ring button beside the amount left, at the top, to switch between the list and the chart
 - **See the chart by account** — Click **Account** above the chart. Click a line in either view to see its items
 - **Rename or recolor a tag** — Click the pencil or the color square on its line in the chart

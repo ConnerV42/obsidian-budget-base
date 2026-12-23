@@ -1,6 +1,7 @@
 import type { TFile } from 'obsidian';
 import { BudgetData } from '../parser';
 import { LatestWriteQueue, StateUpdate } from '../writeQueue';
+import { BudgetUndoHistory, EMPTY_UNDO_STATE, UndoState, describeBudgetChange } from '../undo';
 
 type BudgetDataUpdate = StateUpdate<BudgetData>;
 export type ConflictResolutionStrategy = 'use-remote' | 'retry-local' | 'keep-paused';
@@ -27,6 +28,9 @@ interface FileSyncState {
   flushInProgress: boolean;
   baseContent: string;
   conflict: BudgetWriteConflict | null;
+  history: BudgetUndoHistory;
+  /** The note as it must be for the undo steps to apply. */
+  historyContent: string | null;
 }
 
 interface BudgetPersistenceOptions {
@@ -100,7 +104,14 @@ export class BudgetPersistenceService {
       state = this.getOrCreateFileState(file.path, parsed, content);
     }
 
+    // Something else changed the note since the last step, so the older steps no longer fit.
+    if (!this.isHistoryCurrent(state)) {
+      state.history.clear();
+    }
+
+    const previousData = state.queue.current;
     const latestData = state.queue.apply(update);
+    this.recordUndoStep(state, previousData, latestData);
 
     if (state.conflict) {
       this.syncConflictPendingLocalSnapshot(file.path, state, latestData);
@@ -108,6 +119,23 @@ export class BudgetPersistenceService {
 
     this.emitSnapshotChange(file.path);
     void this.flushBudgetFileWrites(file, state);
+  }
+
+  /** What can be undone and redone now. Empty while a conflict is open. */
+  getUndoState(filePath: string): UndoState {
+    const state = this.fileSyncStates.get(filePath);
+    return state && !state.conflict && this.isHistoryCurrent(state)
+      ? state.history.state
+      : EMPTY_UNDO_STATE;
+  }
+
+  /** Undo the last change, or every change back to `stepId`. */
+  undo(file: TFile, stepId?: number) {
+    this.restoreFromHistory(file, (history, current) => history.undo(current, stepId));
+  }
+
+  redo(file: TFile, stepId?: number) {
+    this.restoreFromHistory(file, (history, current) => history.redo(current, stepId));
   }
 
   async resolveConflict(filePath: string, strategy: ConflictResolutionStrategy): Promise<void> {
@@ -142,6 +170,48 @@ export class BudgetPersistenceService {
     this.fileSyncStates.clear();
   }
 
+  // Undo is a normal write, so it has the same protection against outside changes.
+  private restoreFromHistory(
+    file: TFile,
+    restore: (history: BudgetUndoHistory, current: BudgetData) => BudgetData | null
+  ) {
+    const state = this.fileSyncStates.get(file.path);
+    if (!state || state.conflict || !this.isHistoryCurrent(state)) {
+      return;
+    }
+
+    const restored = restore(state.history, state.queue.current);
+    if (!restored) {
+      return;
+    }
+
+    state.queue.apply(restored);
+    state.historyContent = this.safeSerializeCurrentSnapshot(state);
+    this.emitSnapshotChange(file.path);
+    void this.flushBudgetFileWrites(file, state);
+  }
+
+  private isHistoryCurrent(state: FileSyncState): boolean {
+    return state.flushInProgress
+      || state.queue.hasPendingWork
+      || state.historyContent === state.baseContent;
+  }
+
+  private recordUndoStep(state: FileSyncState, before: BudgetData, after: BudgetData) {
+    try {
+      const { serializeBudget } = this.options;
+      const beforeContent = serializeBudget(before);
+      state.historyContent = serializeBudget(after);
+      // A new pane width is saved in the note too, but it is not a step.
+      if (serializeBudget({ ...after, layout: before.layout }) !== beforeContent) {
+        state.history.record(describeBudgetChange(before, after), before);
+      }
+    } catch {
+      state.historyContent = null;
+      state.history.clear();
+    }
+  }
+
   private getOrCreateFileState(
     filePath: string,
     initialData: BudgetData,
@@ -157,7 +227,9 @@ export class BudgetPersistenceService {
       queue: new LatestWriteQueue(initialData),
       flushInProgress: false,
       baseContent: sourceContent,
-      conflict: null
+      conflict: null,
+      history: new BudgetUndoHistory(),
+      historyContent: null
     };
     this.fileSyncStates.set(filePath, state);
     return state;
@@ -256,7 +328,9 @@ export class BudgetPersistenceService {
       queue: new LatestWriteQueue(parsedPending),
       flushInProgress: false,
       baseContent: persisted.baseContentAtConflict,
-      conflict: cloneConflict(persisted)
+      conflict: cloneConflict(persisted),
+      history: new BudgetUndoHistory(),
+      historyContent: null
     };
     this.fileSyncStates.set(filePath, hydrated);
     return hydrated;

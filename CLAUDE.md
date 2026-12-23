@@ -24,6 +24,7 @@ Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `
 | `src/yamlAdapter.ts` | Obsidian `parseYaml`/`stringifyYaml` at runtime; strict fallback (used in tests) refuses unsupported YAML. |
 | `src/writeQueue.ts` | `LatestWriteQueue`: coalesces updates, writes only the latest snapshot. |
 | `src/services/budgetPersistence.ts` | Per-file sync state, external-change detection, conflict latch and resolution. |
+| `src/undo.ts`, `src/components/UndoBar.tsx` | Undo steps and their labels (`describeBudgetChange`); the bar that names the last change and offers Undo or Redo. |
 | `src/services/budgetFileService.ts`, `dashboardLeafRouting.ts` | Find/create budget notes, new-budget template, next-month path; leaf reuse and the "open source note" bypass. |
 | `src/views/BudgetDashboardView.ts`, `budgetDashboardPaneMenu.ts` | `FileView` host rendering into `.budgetbase-dashboard-root`; pane menu (`...`): sort, open source note, next month. |
 | `src/components/BudgetView.tsx` | Root UI: header, item list, chart, splitter, mobile list/chart toggle, pinch scale, conflict banner. |
@@ -31,7 +32,8 @@ Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `
 | `src/chartGroups.ts` | Groups items by tag or account for the chart; fixed account colors (`--budget-account-N` in `styles.css`). |
 | `src/sorting.ts` | Item sort options, `detectItemSort` (which sort the list is in now), `sortBudgetData`. |
 | `src/components/BillSheet.tsx` | The bill table that opens under an item row. |
-| `src/components/ItemList.tsx`, `AllocationPieChart.tsx` | Items (column header sort, inline edit, account suggestions, drag reorder, add, delete) and the donut chart. |
+| `src/components/AddItemCard.tsx` | The card that adds an item: name, amount, tag and account buttons, smoothed bills. |
+| `src/components/ItemList.tsx`, `AllocationPieChart.tsx` | Items (column header sort, inline edit, account suggestions, drag reorder, delete) and the donut chart. |
 | `src/settings.ts`, `src/mobileUiScale.ts`, `styles.css` | Settings tab; mobile scale clamp (0.5–1.35); all styles (mobile rules in `@media (max-width: 768px), (pointer: coarse)`). |
 
 ### Note format (v3, synthetic)
@@ -77,7 +79,7 @@ compensation:
 - The Markdown is for LLMs to read; the owner edits only through the dashboard. Keep the body self-describing. Compatibility with older plugin versions is not a goal.
 - Parse maps columns by header name (any order, any letter case). `Item` and `Amount` are required; a missing or empty `Tag` becomes `Item`. `\|` is a literal pipe in a cell. `$` and commas are stripped from amounts. Rows without a name are skipped. Unknown columns are dropped.
 - `Account` is optional: the account the money is drawn from. `BudgetItem.account` is absent when the cell is empty, never `''`. `normalizeAccount` trims and collapses whitespace and keeps letter case.
-- `BudgetItem.bills` marks a smoothed item and holds bills that are not due every month. An empty list is valid (amount 0) and writes an empty table, so the row keeps its arrow. The tag is only a label; never attach behavior to it. The only way to make a smoothed item is the `Smooth out bills` line in the add row. Each item with bills gets a section after the categories: `## Bills: <item name>`, one fixed sentence, and a table `Bill | Amount | Every | Due | Amount Set | Monthly`. Any section whose table has a `Bill` and an `Amount` column is a bill section, not a category. Items that share a name get ` #2`, ` #3` in the heading (`buildBillSectionLabels`).
+- `BudgetItem.bills` marks a smoothed item and holds bills that are not due every month. An empty list is valid (amount 0) and writes an empty table, so the row keeps its arrow. The tag is only a label; never attach behavior to it. The only way to make a smoothed item is `Smooth out bills` in the add card. Each item with bills gets a section after the categories: `## Bills: <item name>`, one fixed sentence, and a table `Bill | Amount | Every | Due | Amount Set | Monthly`. Any section whose table has a `Bill` and an `Amount` column is a bill section, not a category. Items that share a name get ` #2`, ` #3` in the heading (`buildBillSectionLabels`).
 - With bills, the item `Amount` is derived: yearly total ÷ 12, rounded up to a whole dollar. `Monthly` and the item `Amount` are caches. `Every` is `N months` or `N years`; `Due` is a month name or empty.
 - `Amount Set` (`amountSet`) is the day the bill amount last changed. It is for LLMs that read the note; do not show it in the UI.
 - A bill section with bills whose item is gone becomes an item again, so no bill is lost. Plugin versions before 0.1.11 drop bill sections on their first write.
@@ -91,9 +93,15 @@ compensation:
 
 - `updateBudgetFile` applies the updater to the queue, re-renders, then flushes. Each flush serializes the latest snapshot and re-reads the file. If disk content differs from both the last base and the new output, the write aborts and a conflict latches.
 - A conflict pauses writes, keeps local edits, and persists in plugin data (`conflictsByFilePath`) across reloads. Banner actions: Use Remote, Retry Local (writes only if disk still equals the conflict checkpoint), Open Diff.
+- Undo lives in `BudgetPersistenceService`, so every write through `updateBudgetFile` is one step, whatever caused it. A step keeps the whole earlier `BudgetData`; undo is a normal write with the same conflict check. The steps last until the plugin unloads and are not saved.
+- Undo steps apply only while the note is exactly what the plugin last wrote (`historyContent`). An outside change drops them. A pane width change is written but is not a step, and undo keeps the current width.
+- The undo bar shows for deletes, new orders and renames, and in the mobile layout for every change, because there is no undo key. `Mod+Z` and `Mod+Shift+Z` work through the view `scope`; in a text field they keep their normal job. The pane menu also has both.
+- For an item added in the add card, the card's title line shows the undo notice in place of the bar, because the bar would cover the card. `useUndoNotice` holds the one notice for both places.
+- `describeBudgetChange` finds changed rows by object identity. An update must return unchanged items as the same objects.
 - Change detection is a string compare, so serialization must be byte-deterministic.
 - Mobile layout = `matchMedia('(max-width: 768px), (pointer: coarse)')`. The date row holds the amount left and the chart button, and stays at the top while the view scrolls (`.budget-header` is `display: contents` there). The equation is the same at every width and scrolls sideways. Pinch sets `mobileUiScale`, which lives in plugin settings, not in the note.
 - The item list keeps the `Item | Account | Amount` columns and header at every width; there is no stacked layout. `.budget-item-list` is a size container (`budget-items`). At 520px or less the columns tighten and the bill table hides `Due`. At 440px or less the tag is a color dot after the name, and the drag handle and delete button take room only in the selected row (`row-focused`) or the dragged row.
+- The add card stays open after each item and keeps the tag and account for the next one. No tag chosen writes `Item`; `No account` writes no account. Its tag and account buttons are the ones in use in this note, most used first, and do not move while the card is open. On a touch screen, choosing one closes the keyboard, and adding does not open it again.
 - Obsidian marks an open foldable or a tablet `is-tablet` and pads its buttons with `.is-tablet button:not(.clickable-icon)` (specificity 0,2,1). A new button needs a stronger selector. Test with the body classes `is-mobile is-tablet is-ios` and `is-mobile is-phone is-ios`.
 - The phone gets the plugin through Obsidian Sync of the vault plugin folder. The CLI cannot reach the phone.
 
@@ -183,6 +191,6 @@ Never run these against the real vault without the owner's explicit OK: `create`
 - Keep the aria-label `Edit gross pay`. `make diagnose-mobile-stale` greps the deployed bundle for it.
 - YAML in fixtures and docs: 2-space indent, block style only. No flow syntax (`[a, b]`, `{k: v}`), anchors, or block scalars; the fallback parser rejects them.
 - A new frontmatter field needs parse, normalize, serialize (fixed order), passthrough, next-month clone, and round-trip tests.
-- A new item field needs a table column (header name, fixed position), parse, serialize, the `BudgetItemField` union, sort and detect rules if it sorts, the `ItemList` cell and add row, and byte round-trip tests in `src/itemTable.test.ts`.
+- A new item field needs a table column (header name, fixed position), parse, serialize, the `BudgetItemField` union, sort and detect rules if it sorts, the `ItemList` cell, the `AddItemCard`, and byte round-trip tests in `src/itemTable.test.ts`.
 - Commit messages are plain and describe the change. No AI attribution or co-author lines.
 - Do not commit or push unless asked.

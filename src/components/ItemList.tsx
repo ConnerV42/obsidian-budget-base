@@ -1,13 +1,15 @@
 import { h } from 'preact';
-import { useState, useRef, useEffect } from 'preact/hooks';
+import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks';
 import { BudgetItem, BudgetItemField, getTagColor, normalizeAccount } from '../parser';
 import { ItemSortOption, detectItemSort } from '../sorting';
 import { BudgetBill, hasBills } from '../bills';
 import { BillSheet } from './BillSheet';
 import { normalizeTag } from './tagSelection';
-import { getFaintColorClass } from '../tagUtils';
+import { getContrastTextColor, getFaintColorClass } from '../tagUtils';
 import { EditCommitGuard } from './editCommitGuard';
 import { AccountSuggestInput, collectAccountOptions } from './AccountSuggest';
+import { AddItemCard, AddItemPick, NewItem } from './AddItemCard';
+import type { UndoNotice } from './UndoBar';
 
 interface ItemListProps {
   items: BudgetItem[];
@@ -20,6 +22,10 @@ interface ItemListProps {
   onDeleteItem: (index: number) => void;
   onReorderItem: (fromIndex: number, toIndex: number) => void;
   onSortItems: (sortBy: ItemSortOption) => void;
+  /** Goes up on every undo and redo. */
+  restoreCount?: number;
+  /** Shown in the add card, for an item that was added there. */
+  addUndoNotice?: UndoNotice | null;
 }
 
 type EditingField = { index: number; field: BudgetItemField } | null;
@@ -34,11 +40,6 @@ const getEditableFields = (item: BudgetItem): BudgetItemField[] =>
 // The row whose bill sheet is open. The name guards against the index pointing
 // at another row after the note changed on disk.
 type OpenBills = { index: number; name: string } | null;
-
-const DEFAULT_NEW_TAG = 'Item';
-const SMOOTHED_TAG = 'Smoothed';
-const SMOOTHED_NAME = 'Smoothed Bills';
-const EMPTY_NEW_ITEM = { tag: DEFAULT_NEW_TAG, name: '', account: '', amount: '0' };
 
 interface SortColumn {
   label: string;
@@ -72,21 +73,6 @@ const capitalizeFirst = (str: string) => {
   return str.charAt(0).toUpperCase() + str.slice(1).toLowerCase();
 };
 
-// Calculate relative luminance and return appropriate text color
-const getContrastTextColor = (bgColor: string): string => {
-  // Parse hex color
-  const hex = bgColor.replace('#', '');
-  const r = parseInt(hex.substr(0, 2), 16) / 255;
-  const g = parseInt(hex.substr(2, 2), 16) / 255;
-  const b = parseInt(hex.substr(4, 2), 16) / 255;
-  
-  // Calculate relative luminance (WCAG formula)
-  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  
-  // Return black for light backgrounds, white for dark
-  return luminance > 0.5 ? '#000000' : '#ffffff';
-};
-
 export function ItemList({ 
   items,
   tagColors,
@@ -97,7 +83,9 @@ export function ItemList({
   onAddItem, 
   onDeleteItem, 
   onReorderItem,
-  onSortItems
+  onSortItems,
+  restoreCount = 0,
+  addUndoNotice = null
 }: ItemListProps) {
   // Get color for tag (custom colors override defaults)
   const getColor = (tag: string) => {
@@ -107,7 +95,10 @@ export function ItemList({
   const [editing, setEditing] = useState<EditingField>(null);
   const [editValue, setEditValue] = useState('');
   const [isAdding, setIsAdding] = useState(false);
-  const [newItem, setNewItem] = useState(EMPTY_NEW_ITEM);
+  // The next item starts with the tag and account of the last one.
+  const [addPick, setAddPick] = useState<AddItemPick>({ tag: '', account: '' });
+  // The row that was just added is lit for a moment.
+  const [addedIndex, setAddedIndex] = useState<number | null>(null);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [focusedRowIndex, setFocusedRowIndex] = useState<number | null>(null);
@@ -120,6 +111,8 @@ export function ItemList({
   const dragOverRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const deleteTimeoutRef = useRef<number | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const focusAddButtonRef = useRef(false);
   const editCommitGuardRef = useRef(new EditCommitGuard());
   // The edit session that is live right now. Handlers from an older render
   // (a late blur from an input that was replaced) compare against it and stop.
@@ -285,6 +278,20 @@ export function ItemList({
     setDragOverIndex(null);
   }, [disabled]);
 
+  // Undo can put rows at other indexes, and a second tap on "Delete?" must not hit another row.
+  useEffect(() => {
+    stopEditing();
+    setPendingDeleteIndex(null);
+    setFocusedRowIndex(null);
+    setAddedIndex(null);
+  }, [restoreCount]);
+
+  useLayoutEffect(() => {
+    if (isAdding || !focusAddButtonRef.current) return;
+    focusAddButtonRef.current = false;
+    addButtonRef.current?.focus({ preventScroll: true });
+  }, [isAdding]);
+
   // PointerEvent-based drag and drop (works on both mouse and touch)
   const handlePointerDown = (e: PointerEvent, index: number) => {
     if (disabled) return;
@@ -401,33 +408,22 @@ export function ItemList({
     document.addEventListener('pointerup', handlePointerUp);
   };
 
-  const handleAddItem = () => {
+  const handleAddItem = (item: NewItem) => {
     if (disabled) return;
-    if (newItem.name.trim()) {
-      const amount = parseFloat(newItem.amount.replace(/[^0-9.-]/g, '')) || 0;
-      const tag = capitalizeFirst(newItem.tag.trim()) || DEFAULT_NEW_TAG;
-      onAddItem(tag, newItem.name.trim(), amount, normalizeAccount(newItem.account));
-      setNewItem(EMPTY_NEW_ITEM);
+    const index = items.length;
+    setAddedIndex(index);
+    if (item.smoothed) {
+      // The next step is the list of bills.
+      setOpenBills({ index, name: item.name });
+      setFocusedRowIndex(index);
       setIsAdding(false);
     }
+    onAddItem(item.tag, item.name, item.amount, item.account, item.smoothed ? [] : undefined);
   };
 
-  // Anything already typed in the add row is kept.
-  const handleAddSmoothedItem = () => {
-    if (disabled) return;
-    const typedTag = capitalizeFirst(newItem.tag.trim());
-    const tag = typedTag && typedTag !== DEFAULT_NEW_TAG ? typedTag : SMOOTHED_TAG;
-    const name = newItem.name.trim() || SMOOTHED_NAME;
-    setOpenBills({ index: items.length, name });
-    setFocusedRowIndex(items.length);
-    onAddItem(tag, name, 0, normalizeAccount(newItem.account), []);
-    setNewItem(EMPTY_NEW_ITEM);
+  const closeAddCard = () => {
+    focusAddButtonRef.current = true;
     setIsAdding(false);
-  };
-
-  const handleAddKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter') handleAddItem();
-    if (e.key === 'Escape') setIsAdding(false);
   };
 
   const accountOptions = collectAccountOptions(items);
@@ -716,7 +712,8 @@ export function ItemList({
           className="budget-item-group"
         >
           <div
-            className={`budget-item ${draggedIndex === index ? 'dragging' : ''} ${dragOverIndex === index ? 'drag-over' : ''} ${focusedRowIndex === index ? 'row-focused' : ''}`}
+            className={`budget-item ${draggedIndex === index ? 'dragging' : ''} ${dragOverIndex === index ? 'drag-over' : ''} ${focusedRowIndex === index ? 'row-focused' : ''} ${addedIndex === index ? 'just-added' : ''}`}
+            onAnimationEnd={() => setAddedIndex(null)}
             onClick={() => {
               setFocusedRowIndex(index);
               if (pendingDeleteIndex !== index) {
@@ -759,64 +756,22 @@ export function ItemList({
       ))}
 
       {!disabled && isAdding ? (
-        <div className="budget-item-add-form">
-          <div className="budget-item budget-item-adding">
-            <div className="budget-item-left">
-              <span className="budget-item-drag-handle" style={{ opacity: 0 }}>⋮⋮</span>
-              <input
-                type="text"
-                className="budget-item-tag-input budget-inline-edit-input"
-                placeholder="tag"
-                value={newItem.tag}
-                size={Math.min(Math.max(newItem.tag.length, 4), 10)}
-                onInput={(e) => setNewItem({ ...newItem, tag: (e.target as HTMLInputElement).value })}
-                onKeyDown={handleAddKeyDown}
-                autoFocus
-              />
-              <input
-                type="text"
-                className="budget-item-name-input budget-inline-edit-input budget-inline-edit-flex"
-                placeholder="Item name"
-                value={newItem.name}
-                onInput={(e) => setNewItem({ ...newItem, name: (e.target as HTMLInputElement).value })}
-                onKeyDown={handleAddKeyDown}
-              />
-            </div>
-            <div className="budget-item-account-cell">
-              <AccountSuggestInput
-                value={newItem.account}
-                options={accountOptions}
-                className="budget-item-account-input budget-inline-edit-input"
-                placeholder="Account"
-                onInput={(account) => setNewItem({ ...newItem, account })}
-                onPick={(account) => setNewItem({ ...newItem, account })}
-                onKeyDown={handleAddKeyDown}
-              />
-            </div>
-            <div className="budget-item-right">
-              <input
-                type="text"
-                className="budget-item-input budget-inline-edit-input"
-                placeholder="0"
-                value={newItem.amount}
-                size={Math.min(Math.max(newItem.amount.length, 4), 10)}
-                enterKeyHint="done"
-                autoCapitalize="off"
-                autoComplete="off"
-                spellCheck={false}
-                onInput={(e) => setNewItem({ ...newItem, amount: (e.target as HTMLInputElement).value })}
-                onKeyDown={handleAddKeyDown}
-              />
-              <button className="budget-item-save" onClick={handleAddItem}>✓</button>
-              <button className="budget-item-cancel" onClick={() => setIsAdding(false)}>×</button>
-            </div>
-          </div>
-          <button type="button" className="budget-add-smoothed-btn" onClick={handleAddSmoothedItem}>
-            Not due every month? <strong>Smooth out bills</strong>
-          </button>
-        </div>
+        <AddItemCard
+          items={items}
+          getColor={getColor}
+          pick={addPick}
+          onPickChange={setAddPick}
+          onAdd={handleAddItem}
+          onClose={closeAddCard}
+          undoNotice={addUndoNotice}
+        />
       ) : !disabled ? (
-        <button className="budget-add-item-btn" onClick={() => setIsAdding(true)}>
+        <button
+          ref={addButtonRef}
+          type="button"
+          className="budget-add-item-btn"
+          onClick={() => setIsAdding(true)}
+        >
           + Add item
         </button>
       ) : null

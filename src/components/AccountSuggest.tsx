@@ -7,14 +7,14 @@ const MAX_VISIBLE_OPTIONS = 6;
 let nextListboxId = 0;
 
 /**
- * Accounts already used by the items: de-duplicated without regard to case
- * (the first spelling wins), most used first, then A to Z.
+ * De-duplicates labels without regard to case (the first spelling wins),
+ * most used first, then A to Z. Empty labels are skipped.
  */
-export function collectAccountOptions(items: BudgetItem[]): string[] {
+export function rankLabels(labels: (string | undefined)[]): string[] {
   const byKey = new Map<string, { label: string; count: number }>();
 
-  for (const item of items) {
-    const label = item.account?.trim();
+  for (const raw of labels) {
+    const label = raw?.trim();
     if (!label) continue;
     const key = label.toLowerCase();
     const existing = byKey.get(key);
@@ -31,6 +31,11 @@ export function collectAccountOptions(items: BudgetItem[]): string[] {
       || a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })
     ))
     .map((entry) => entry.label);
+}
+
+/** Accounts already used by the items. */
+export function collectAccountOptions(items: BudgetItem[]): string[] {
+  return rankLabels(items.map((item) => item.account));
 }
 
 /**
@@ -58,7 +63,6 @@ interface AccountSuggestInputProps {
   value: string;
   options: string[];
   className: string;
-  placeholder?: string;
   ariaLabel?: string;
   inputRef?: RefObject<HTMLInputElement>;
   onInput: (value: string) => void;
@@ -73,7 +77,6 @@ export function AccountSuggestInput({
   value,
   options,
   className,
-  placeholder,
   ariaLabel = 'Account',
   inputRef,
   onInput,
@@ -133,8 +136,7 @@ export function AccountSuggestInput({
         type="text"
         className={className}
         value={value}
-        placeholder={placeholder}
-        size={Math.min(Math.max(value.length, placeholder ? placeholder.length : 6), 22)}
+        size={Math.min(Math.max(value.length, 6), 22)}
         role="combobox"
         aria-label={ariaLabel}
         aria-autocomplete="list"
