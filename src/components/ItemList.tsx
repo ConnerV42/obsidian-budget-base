@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks';
 import { BudgetItem, BudgetItemField, getTagColor, normalizeAccount } from '../parser';
 import { ItemSortOption, detectItemSort } from '../sorting';
 import { BudgetBill, hasBills } from '../bills';
+import { formatDollars } from '../currency';
 import { BillSheet } from './BillSheet';
 import { normalizeTag } from './tagSelection';
 import { getContrastTextColor, getFaintColorClass } from '../tagUtils';
@@ -58,15 +59,6 @@ const SORT_COLUMNS: Record<'name' | 'account' | 'amount', SortColumn> = {
   account: { label: 'Account', className: 'budget-item-sort-account', ascending: 'account', descending: 'account-desc', initial: 'account' },
   amount: { label: 'Amount', className: 'budget-item-sort-amount', ascending: 'amount-asc', descending: 'amount-desc', initial: 'amount-desc' }
 };
-
-// Made once: a new formatter for every row makes each render slower.
-const currencyFormat = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 0
-});
-const formatCurrency = (amount: number) => currencyFormat.format(amount);
 
 const getFieldValue = (item: BudgetItem, field: BudgetItemField): string | number =>
   field === 'account' ? item.account ?? '' : item[field];
@@ -530,7 +522,7 @@ export function ItemList({
       if (field === 'amount') {
         return (
           <span className="budget-item-amount">
-            {formatCurrency(item.amount)}
+            {formatDollars(item.amount)}
           </span>
         );
       }
@@ -553,7 +545,7 @@ export function ItemList({
           title="Calculated from its bills"
           onClick={(e) => { e.stopPropagation(); toggleBills(index); }}
         >
-          {formatCurrency(item.amount)}
+          {formatDollars(item.amount)}
         </button>
       );
     }
@@ -638,7 +630,7 @@ export function ItemList({
           className="budget-item-amount clickable"
           onClick={(e) => { e.stopPropagation(); startEditing(index, 'amount', item.amount); }}
         >
-          {formatCurrency(item.amount)}
+          {formatDollars(item.amount)}
         </span>
       );
     }

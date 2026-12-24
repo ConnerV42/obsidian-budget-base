@@ -3,6 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CompensationComputation } from '../compensation';
 import type { CompensationData } from '../parser';
+import { formatDollars, formatDollarsAndCents } from '../currency';
 
 interface BudgetHeaderProps {
   month: string;
@@ -134,24 +135,6 @@ export function BudgetHeader({
     const length = input.value.length;
     input.setSelectionRange(length, length);
   }, [editingField]);
-
-  const formatCurrencyStats = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    }).format(amount);
-  };
-
-  const formatCurrencyRead = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(amount);
-  };
 
   const formatPercentRead = (percentBps: number) => `${Math.round(percentBps / 100)}%`;
 
@@ -424,7 +407,7 @@ export function BudgetHeader({
         </div>
         {compact && (
           <span className={`budget-header-left ${left < 0 ? 'negative' : ''}`}>
-            <strong>{formatCurrencyRead(Math.abs(left))}</strong> {left < 0 ? 'over' : 'left'}
+            <strong>{formatDollars(Math.abs(left))}</strong> {left < 0 ? 'over' : 'left'}
           </span>
         )}
         {action}
@@ -452,7 +435,7 @@ export function BudgetHeader({
               <span className="budget-equation-inline-group">
                 {renderEditableCompValue(
                   'gross',
-                  formatCurrencyRead(compensationComputation.gross),
+                  formatDollars(compensationComputation.gross),
                   'Gross pay',
                   'Edit gross pay',
                   14
@@ -478,7 +461,7 @@ export function BudgetHeader({
                   'budget-comp-input-inline-percent'
                 )}
                 <span className="budget-equation-equals" aria-hidden="true">=</span>
-                <span className="budget-equation-inline-value">{formatCurrencyRead(compensationComputation.retirementAmount)}</span>
+                <span className="budget-equation-inline-value">{formatDollars(compensationComputation.retirementAmount)}</span>
                 <span className="budget-equation-paren" aria-hidden="true">)</span>
               </span>
             </span>
@@ -493,7 +476,7 @@ export function BudgetHeader({
               <span className="budget-equation-inline-group">
                 {renderEditableCompValue(
                   'benefits',
-                  formatCurrencyRead(compensationComputation.benefits),
+                  formatDollars(compensationComputation.benefits),
                   'Pre-tax benefits',
                   'Edit pre-tax benefits',
                   14
@@ -531,7 +514,7 @@ export function BudgetHeader({
                   )
                 )}
                 <span className="budget-equation-equals" aria-hidden="true">=</span>
-                <span className="budget-equation-inline-value">{formatCurrencyRead(compensationComputation.taxAmount)}</span>
+                <span className="budget-equation-inline-value">{formatDollars(compensationComputation.taxAmount)}</span>
                 <span className="budget-equation-paren" aria-hidden="true">)</span>
               </span>
             </span>
@@ -546,7 +529,7 @@ export function BudgetHeader({
               <span className="budget-equation-inline-group">
                 {renderEditableCompValue(
                   'reimbursement',
-                  formatCurrencyRead(compensationComputation.reimbursement),
+                  formatDollars(compensationComputation.reimbursement),
                   'Reimbursement',
                   'Edit reimbursement',
                   14
@@ -561,7 +544,7 @@ export function BudgetHeader({
 
             <span className="budget-equation-term budget-equation-term-takehome">
               <span className="budget-equation-inline-label">Take-home</span>
-              <span className="budget-equation-inline-value">{formatCurrencyRead(compensationComputation.takeHome)}</span>
+              <span className="budget-equation-inline-value">{formatDollars(compensationComputation.takeHome)}</span>
             </span>
 
             <span className="budget-equation-glyph budget-equation-separator" aria-hidden="true">
@@ -572,7 +555,7 @@ export function BudgetHeader({
             <span className="budget-equation-term budget-equation-term-allocated">
               <span className="budget-equation-inline-label">Allocated</span>
               <span className="budget-equation-inline-value">
-                {formatCurrencyStats(allocated)} <span className="budget-equation-inline-percent">({percentAllocated.toFixed(0)}%)</span>
+                {formatDollarsAndCents(allocated)} <span className="budget-equation-inline-percent">({percentAllocated.toFixed(0)}%)</span>
               </span>
             </span>
 
@@ -583,7 +566,7 @@ export function BudgetHeader({
 
             <span className={`budget-equation-term budget-equation-term-remaining ${unallocated < 0 ? 'negative' : ''}`}>
               <span className="budget-equation-inline-label">{unallocated >= 0 ? 'Remaining' : 'Over Budget'}</span>
-              <span className="budget-equation-inline-value">{formatCurrencyStats(Math.abs(unallocated))}</span>
+              <span className="budget-equation-inline-value">{formatDollarsAndCents(Math.abs(unallocated))}</span>
             </span>
           </div>
         </div>

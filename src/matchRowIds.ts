@@ -19,18 +19,27 @@ export function matchRowIds(
   const free = new Set(previousIds);
   const ids: (number | undefined)[] = items.map(() => undefined);
 
-  const matchBy = (isMatch: (previous: BudgetItem, item: BudgetItem) => boolean) => {
-    items.forEach((item, index) => {
-      if (ids[index] !== undefined) return;
-      const match = previousItems.findIndex((previous, i) => free.has(previousIds[i]) && isMatch(previous, item));
-      if (match === -1) return;
-      ids[index] = previousIds[match];
-      free.delete(previousIds[match]);
-    });
-  };
+  // This runs for every kept undo step when a row is moved, so it must not search the
+  // whole list for each row. The same object is looked up.
+  const idByItem = new Map<BudgetItem, number>();
+  previousItems.forEach((item, i) => { if (!idByItem.has(item)) idByItem.set(item, previousIds[i]); });
+  items.forEach((item, index) => {
+    const id = idByItem.get(item);
+    if (id !== undefined && free.delete(id)) ids[index] = id;
+  });
 
-  matchBy((previous, item) => previous === item);
-  matchBy(isSameContent);
+  // Most lists have the same order, so a search by content starts at the first free row.
+  let firstFree = 0;
+  items.forEach((item, index) => {
+    if (ids[index] !== undefined) return;
+    while (firstFree < previousIds.length && !free.has(previousIds[firstFree])) firstFree += 1;
+    for (let i = firstFree; i < previousIds.length; i += 1) {
+      if (!free.has(previousIds[i]) || !isSameContent(previousItems[i], item)) continue;
+      ids[index] = previousIds[i];
+      free.delete(previousIds[i]);
+      return;
+    }
+  });
 
   return ids.map((id, index) => {
     if (id !== undefined) return id;

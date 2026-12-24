@@ -127,8 +127,10 @@ function moveRowInEntries(entries: HistoryEntry[], before: BudgetData, after: Bu
     const entryIds = matchRowIds(items, ids, entryItems, createId);
 
     // This step is a sort. Going back over it brings the whole old order back.
-    const shared = entryIds.filter((id) => ids.includes(id));
-    if (ids.filter((id) => entryIds.includes(id)).some((id, index) => id !== shared[index])) return;
+    const knownIds = new Set(ids);
+    const entryIdSet = new Set(entryIds);
+    const shared = entryIds.filter((id) => knownIds.has(id));
+    if (ids.filter((id) => entryIdSet.has(id)).some((id, index) => id !== shared[index])) return;
 
     const from = entryIds.indexOf(movedId);
     if (from !== -1) {
@@ -136,8 +138,8 @@ function moveRowInEntries(entries: HistoryEntry[], before: BudgetData, after: Bu
       const [item] = moved.splice(from, 1);
       const rest = entryIds.filter((id) => id !== movedId);
       // Below the row it is under now, or else above the row it is over now.
-      const above = order.slice(0, movedTo).reverse().find((id) => rest.includes(id));
-      const below = order.slice(movedTo + 1).find((id) => rest.includes(id));
+      const above = order.slice(0, movedTo).reverse().find((id) => entryIdSet.has(id));
+      const below = order.slice(movedTo + 1).find((id) => entryIdSet.has(id));
       const to = above !== undefined ? rest.indexOf(above) + 1 : below !== undefined ? rest.indexOf(below) : from;
       moved.splice(to, 0, item);
       entry.data = { ...entry.data, categories: [{ name: 'Items', items: moved }] };

@@ -29,6 +29,7 @@ Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `
 | `src/views/BudgetDashboardView.ts`, `budgetDashboardPaneMenu.ts` | `FileView` host rendering into `.budgetbase-dashboard-root`; pane menu (`...`): sort, open source note, next month. |
 | `src/components/BudgetView.tsx` | Root UI: header, item list, chart, splitter, mobile list/chart toggle, pinch scale, conflict banner. |
 | `src/components/BudgetHeader.tsx` | Date title and the compensation equation with inline edit slots. |
+| `src/currency.ts` | Dollar formats, made once. Do not create an `Intl.NumberFormat` during a render. |
 | `src/chartGroups.ts` | Groups items by tag or account for the chart; fixed account colors (`--budget-account-N` in `styles.css`). |
 | `src/sorting.ts` | Item sort options, `detectItemSort` (which sort the list is in now), `sortBudgetData`. |
 | `src/components/BillSheet.tsx` | The bill table that opens under an item row. |
@@ -102,7 +103,7 @@ compensation:
 - For an item added in the add card, the card's title line shows the undo notice in place of the bar, because the bar would cover the card. `useUndoNotice` holds the one notice for both places.
 - `describeBudgetChange` finds changed rows by object identity. An update must return unchanged items as the same objects.
 - Change detection is a string compare, so serialization must be byte-deterministic.
-- Mobile layout = `matchMedia('(max-width: 768px), (pointer: coarse)')`. The date row holds the amount left and the chart button, and stays at the top while the view scrolls (`.budget-header` is `display: contents` there). The equation is the same at every width and scrolls sideways. Pinch sets `mobileUiScale`, which lives in plugin settings, not in the note.
+- Mobile layout = `matchMedia('(max-width: 768px), (pointer: coarse)')`. The date row holds the amount left and the chart button, and stays at the top while the view scrolls (`.budget-header` is `display: contents` there). The equation is the same at every width and scrolls sideways. Pinch sets `mobileUiScale`, which lives in plugin settings, not in the note. A new scale lays out the whole page again, so the page follows the fingers in steps of `PINCH_STEP` and takes the exact scale at the end.
 - The item list keeps the `Item | Account | Amount` columns and header at every width; there is no stacked layout. `.budget-item-list` is a size container (`budget-items`). At 520px or less the columns tighten and the bill table hides `Due`. At 440px or less the tag is a color dot before the name, and the drag handle takes the place of the dot in the selected row, which also shows the tag chip. Wider lists always show the chip after the name.
 - Row state classes are on `.budget-item-group`: `row-pressed`, `row-focused` (selected), `dragging`. `--budget-row-color` is the tag color. A row is 47px high on desktop, and nothing in it moves on hover or selection: the place of the delete button is always free. In the mobile layout the selected row grows to at least 46px and the delete button slides in.
 - Keep row state (selected, open bills, just added) by row id, never by index. After each save the plugin reads the note again and every item is a new object, so `matchRowIds` matches by object, then by content, then by place.

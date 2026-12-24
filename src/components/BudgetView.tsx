@@ -55,6 +55,8 @@ const CHART_WIDTH_OFFSET = 8;
 const SPLITTER_STEP = 0.01;
 const SPLITTER_STEP_LARGE = 0.03;
 const MOBILE_SCALE_EPSILON = 0.005;
+// Each new scale lays out the whole page again, and a smaller step cannot be seen.
+const PINCH_STEP = 0.02;
 const YEAR_MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const YEAR_MONTH_DAY_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
@@ -343,8 +345,9 @@ export function BudgetView({
       distance
     );
 
+    // The ref follows the fingers exactly, so the last scale is right to the end of the range.
     mobileScaleRef.current = nextScale;
-    setMobileScale(nextScale);
+    if (Math.abs(nextScale - mobileScale) >= PINCH_STEP) setMobileScale(nextScale);
   };
 
   const handleTouchEnd = (event: h.JSX.TargetedTouchEvent<HTMLDivElement>) => {
@@ -385,12 +388,9 @@ export function BudgetView({
   useEffect(() => {
     const normalized = normalizeMobileUiScale(mobileUiScale);
     persistedMobileScaleRef.current = normalized;
+    mobileScaleRef.current = normalized;
     setMobileScale(normalized);
   }, [mobileUiScale]);
-
-  useEffect(() => {
-    mobileScaleRef.current = mobileScale;
-  }, [mobileScale]);
 
   // The chart opens at its top, and the list comes back where it was.
   useLayoutEffect(() => {

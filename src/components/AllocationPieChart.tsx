@@ -2,6 +2,7 @@ import { h } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { BudgetItem, getTagColor } from '../parser';
 import { ChartGroup, ChartGroupBy, getAccountColors, groupItemsForChart } from '../chartGroups';
+import { formatDollars } from '../currency';
 import { getFaintColorClass } from '../tagUtils';
 import { filterCollidingLabels, getSliceLabelPoint } from './chartGeometry';
 import { normalizeTag } from './tagSelection';
@@ -154,20 +155,12 @@ export function AllocationPieChart({
     });
   }, [items, groupBy, tagColors, total, totals.unallocated]);
 
-  const formatCurrency = (amount: number) =>
-    new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(amount);
-
   const size = Math.max(MIN_CHART_SIZE, Math.min(MAX_CHART_SIZE, chartSize));
   const center = size / 2;
   const outerRadius = size / 2 - 2;
   const innerRadius = Math.max(outerRadius * 0.58, 42);
   const labelFontSize = Math.max(11, Math.round(size * 0.07));
-  const centerValue = formatCurrency(totals.totalAllocated);
+  const centerValue = formatDollars(totals.totalAllocated);
 
   const labelSlices = useMemo(() => {
     const candidates = pieData
@@ -299,7 +292,7 @@ export function AllocationPieChart({
             />
           );
           const amounts = [
-            <span key="value" className="budget-pie-legend-value">{formatCurrency(slice.value)}</span>,
+            <span key="value" className="budget-pie-legend-value">{formatDollars(slice.value)}</span>,
             <span key="percent" className="budget-pie-legend-percent">{Math.round(slice.percentage)}%</span>
           ];
 
@@ -397,7 +390,7 @@ export function AllocationPieChart({
                   {group.items.map((item, index) => (
                     <div key={index} className="budget-pie-legend-row">
                       <span className="budget-pie-legend-row-name">{item.name}</span>
-                      <span>{formatCurrency(item.amount)}</span>
+                      <span>{formatDollars(item.amount)}</span>
                     </div>
                   ))}
                 </div>
