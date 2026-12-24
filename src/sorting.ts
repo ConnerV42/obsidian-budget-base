@@ -9,6 +9,15 @@ export type ItemSortOption =
   | 'account'
   | 'account-desc';
 
+/** The sorts that have a command. */
+export const SORT_COMMANDS: { id: string; name: string; sortBy: ItemSortOption }[] = [
+  { id: 'sort-amount-desc', name: 'Sort items by amount, high to low', sortBy: 'amount-desc' },
+  { id: 'sort-amount-asc', name: 'Sort items by amount, low to high', sortBy: 'amount-asc' },
+  { id: 'sort-tag', name: 'Sort items by tag', sortBy: 'tag' },
+  { id: 'sort-name', name: 'Sort items by name', sortBy: 'name' },
+  { id: 'sort-account', name: 'Sort items by account', sortBy: 'account' }
+];
+
 // Order matters: when a list satisfies more than one option, the first match wins.
 const DETECTABLE_SORT_OPTIONS: ItemSortOption[] = [
   'amount-desc',

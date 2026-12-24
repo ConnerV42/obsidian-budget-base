@@ -42,11 +42,16 @@
   max-width: 1200px;
   margin: 0 auto;
   --budget-mobile-scale: 1;
-  --budget-mobile-top-safe: 0px;
-  --budget-mobile-top-offset: 0px;
-  --budget-mobile-bottom-buffer: 72px;
-  --budget-mobile-bottom-safe: 0px;
-  --budget-mobile-bottom-offset: var(--budget-mobile-bottom-buffer);
+  --budget-mobile-bottom-offset: calc(72px + env(safe-area-inset-bottom, 0px));
+}
+
+/*
+ * On a phone Obsidian says how much room its toolbar takes. That changes with the
+ * kind of bar. It is a length only with these classes, and below zero while the keyboard is up.
+ */
+.is-phone.is-floating-nav .budget-flow,
+.is-phone.auto-full-screen .budget-flow {
+  --budget-mobile-bottom-offset: max(var(--view-bottom-spacing), 0px);
 }
 
 .budget-conflict-banner {
@@ -232,10 +237,6 @@ body.budget-resizing-splitter * {
 /* Responsive: stack on narrow screens or touch-first devices */
 @media (max-width: 768px), (pointer: coarse) {
   .budget-flow {
-    --budget-mobile-bottom-safe: env(safe-area-inset-bottom, 0px);
-    --budget-mobile-bottom-offset: calc(
-      var(--budget-mobile-bottom-safe) + var(--budget-mobile-bottom-buffer)
-    );
     padding-bottom: var(--budget-mobile-bottom-offset);
   }
 
@@ -1255,6 +1256,10 @@ input[type="text"].budget-comp-input-inline.budget-inline-edit-input:focus {
   background: var(--budget-row-tint);
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.36), inset 0 0 0 1px var(--budget-row-ring);
   scale: var(--budget-row-lift);
+}
+
+.budget-item-rows.is-released .budget-item-group.budget-item-group {
+  transition: none;
 }
 
 .budget-item-rows.is-dragging .budget-item-group:not(.dragging) {
@@ -2576,10 +2581,6 @@ input[type="text"].budget-item-account-input {
   }
 
   .budget-flow.mobile-layout {
-    --budget-mobile-bottom-safe: env(safe-area-inset-bottom, 0px);
-    --budget-mobile-bottom-offset: calc(
-      var(--budget-mobile-bottom-safe) + var(--budget-mobile-bottom-buffer)
-    );
     padding-inline: 8px;
     overflow-x: hidden;
     overflow-x: clip;
@@ -2633,7 +2634,7 @@ input[type="text"].budget-item-account-input {
   /* Below the pinned date row, and above the Obsidian toolbar. */
   .budget-flow.mobile-layout .budget-add-card {
     scroll-margin-top: max(44px, calc(46px * var(--budget-mobile-scale)));
-    scroll-margin-bottom: var(--budget-mobile-bottom-offset);
+    scroll-margin-bottom: calc(var(--budget-mobile-bottom-offset) + 8px);
   }
 
   .budget-flow.mobile-layout .budget-add-foot {
@@ -2641,7 +2642,7 @@ input[type="text"].budget-item-account-input {
   }
 
   .budget-flow.mobile-layout .budget-undo-dock {
-    bottom: var(--budget-mobile-bottom-offset);
+    bottom: calc(var(--budget-mobile-bottom-offset) + 10px);
   }
 
   .budget-flow.mobile-layout .budget-undo-dock .budget-undo-bar button.budget-undo-btn {

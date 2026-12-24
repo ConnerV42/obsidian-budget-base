@@ -68,17 +68,16 @@ describe('budget persistence state transitions', () => {
     const localPendingIncome = 5200;
     let fileContent = serializeBudget(initial);
 
-    let releaseFirstWrite: (() => void) | null = null;
+    let releaseFirstWrite = () => {};
+    const firstWriteGate = new Promise<void>((resolve) => { releaseFirstWrite = resolve; });
     const writeFile = vi.fn(async (_file: TFile, nextContent: string) => {
-      await new Promise<void>((resolve) => {
-        releaseFirstWrite = resolve;
-      });
+      await firstWriteGate;
       fileContent = nextContent;
     });
 
     const service = new BudgetPersistenceService({
       readFile: async () => fileContent,
-      writeFile,
+      changeFile: (target, change) => writeFile(target, change(fileContent)),
       getFileByPath: () => file,
       parseBudget,
       serializeBudget
@@ -93,9 +92,6 @@ describe('budget persistence state transitions', () => {
     const latest = service.getLatestData(file.path, remoteNewer, fileContent);
     expect(latest.income).toBe(localPendingIncome);
 
-    if (!releaseFirstWrite) {
-      throw new Error('Expected in-flight write gate to be initialized.');
-    }
     releaseFirstWrite();
     await flushAsyncWork();
   });
@@ -104,11 +100,11 @@ describe('budget persistence state transitions', () => {
     const initial = makeBudget(5000);
     let fileContent = serializeBudget(initial);
     const conflicts: boolean[] = [];
-    const writeFile = vi.fn(async () => {});
+    const writeFile = vi.fn(async (_file: TFile, _nextContent: string) => {});
 
     const service = new BudgetPersistenceService({
       readFile: async () => fileContent,
-      writeFile,
+      changeFile: (target, change) => writeFile(target, change(fileContent)),
       getFileByPath: () => file,
       parseBudget,
       serializeBudget,
@@ -147,7 +143,7 @@ describe('budget persistence state transitions', () => {
 
     const service = new BudgetPersistenceService({
       readFile: async () => fileContent,
-      writeFile,
+      changeFile: (target, change) => writeFile(target, change(fileContent)),
       getFileByPath: () => file,
       parseBudget,
       serializeBudget,
@@ -180,8 +176,8 @@ describe('budget persistence state transitions', () => {
 
     const service = new BudgetPersistenceService({
       readFile: async () => fileContent,
-      writeFile: async (_file: TFile, nextContent: string) => {
-        fileContent = nextContent;
+      changeFile: async (_file, change) => {
+        fileContent = change(fileContent);
       },
       getFileByPath: () => file,
       parseBudget,

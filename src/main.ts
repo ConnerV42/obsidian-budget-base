@@ -1,28 +1,25 @@
-import { Notice, Plugin, TFile } from 'obsidian';
-import type { WorkspaceLeaf } from 'obsidian';
+import { MarkdownView, Notice, Platform, Plugin, TFile, WorkspaceLeaf } from 'obsidian';
+import type { ObsidianProtocolData } from 'obsidian';
 import { h, render } from 'preact';
 import { BudgetView } from './components/BudgetView';
-import { parseBudgetMarkdown, BudgetData, serializeBudgetMarkdown } from './parser';
+import { parseBudgetMarkdown, BudgetData, BudgetItem, serializeBudgetMarkdown } from './parser';
 import { cloneCompensationForNextMonth } from './compensation';
-import { BudgetFlowSettings, DEFAULT_SETTINGS, BudgetFlowSettingTab } from './settings';
-import { ItemSortOption, sortBudgetData } from './sorting';
+import { BudgetFlowSettingTab } from './settings';
+import { BudgetFlowSettings, normalizeSettings } from './settingsModel';
+import { ItemSortOption, SORT_COMMANDS, sortBudgetData } from './sorting';
 import { cloneBudgetItem } from './bills';
 import { StateUpdate } from './writeQueue';
+import { appendItem, buildItem, changeItem, CliError, CliParams, describeBudget, describeItem } from './cli';
+import { DeviceStorage, isRecord } from './deviceStorage';
 import {
   BudgetConflictState,
   BudgetPersistenceService,
   BudgetUpdateOptions,
-  BudgetWriteConflict,
-  ConflictResolutionStrategy,
-  PersistedBudgetConflictsByPath
+  ConflictResolutionStrategy
 } from './services/budgetPersistence';
 import { BudgetFileService } from './services/budgetFileService';
+import { BudgetLeafRouter } from './services/budgetLeafRouter';
 import { normalizeMobileUiScale } from './mobileUiScale';
-import {
-  consumeAutoSwitchBypass,
-  isLeafOfViewType,
-  selectReusableDashboardLeaf
-} from './services/dashboardLeafRouting';
 import {
   BUDGET_DASHBOARD_VIEW_TYPE,
   BudgetDashboardRenderContext,
@@ -31,58 +28,59 @@ import {
 } from './views/BudgetDashboardView';
 
 type BudgetDataUpdate = StateUpdate<BudgetData>;
+type CliFlagTexts = Record<string, { value: string; description: string }>;
 
-interface StoredPluginData {
-  settings: Partial<BudgetFlowSettings>;
-  conflictsByFilePath: PersistedBudgetConflictsByPath;
-}
+const OPEN_DASHBOARD_TITLE = 'Open as budget dashboard';
+const OPEN_ATTEMPTS = 20;
+const OPEN_RETRY_MS = 25;
 
 export default class BudgetFlowPlugin extends Plugin {
   settings: BudgetFlowSettings;
+  /** Kept per device, not in `settings`. */
+  mobileUiScale: number;
+  private deviceStorage!: DeviceStorage;
+  /** The zoom that versions before 0.1.25 saved in `data.json`. A device that updates later still needs it. */
+  private syncedMobileUiScale: unknown;
   private budgetPersistence!: BudgetPersistenceService;
   private budgetFileService!: BudgetFileService;
-  private persistedConflictsByFilePath: PersistedBudgetConflictsByPath = {};
-  private bypassedAutoSwitchFilePaths = new Set<string>();
+  private leafRouter!: BudgetLeafRouter<WorkspaceLeaf>;
+  /** The "back to the dashboard" button in each tab that shows the Markdown of a budget. */
+  private readonly dashboardButtons = new Map<MarkdownView, HTMLElement>();
   private nextMonthEligibleFilePaths = new Set<string>();
   private sortEligibleFilePaths = new Set<string>();
   private nextMonthCreationInFlight = new Set<string>();
 
   async onload() {
-    console.log('Loading BudgetBase plugin');
-
-    await this.loadSettings();
+    this.deviceStorage = new DeviceStorage(this.app);
+    const storedData = await this.loadSettings();
+    this.mobileUiScale = this.deviceStorage.loadMobileUiScale(this.syncedMobileUiScale);
     this.addSettingTab(new BudgetFlowSettingTab(this.app, this));
 
     this.budgetPersistence = new BudgetPersistenceService({
-      readFile: (file) => this.app.vault.cachedRead(file),
-      writeFile: async (file, content) => {
-        await this.app.vault.modify(file, content);
-      },
-      getFileByPath: (filePath) => {
-        const file = this.app.vault.getAbstractFileByPath(filePath);
-        return file instanceof TFile ? file : null;
-      },
+      readFile: (file) => this.app.vault.read(file),
+      changeFile: (file, change) => this.app.vault.process(file, change),
+      getFileByPath: (filePath) => this.app.vault.getFileByPath(filePath),
       parseBudget: (content) => parseBudgetMarkdown(content),
       serializeBudget: (data) => serializeBudgetMarkdown(data),
       onSnapshotChange: (filePath) => {
         void this.refreshDashboardViewsForFilePath(filePath);
       },
-      initialPersistedConflictsByPath: this.persistedConflictsByFilePath,
-      onPersistedConflictsChange: (conflictsByPath) => {
-        this.persistedConflictsByFilePath = conflictsByPath;
-        void this.savePluginData();
-      },
-      onConflict: (file, _conflict) => {
+      initialPersistedConflictsByPath: this.deviceStorage.loadConflicts(storedData.conflictsByFilePath),
+      onPersistedConflictsChange: (conflictsByPath) => this.deviceStorage.saveConflicts(conflictsByPath),
+      onConflict: (file) => {
         new Notice(
           `Budget sync conflict detected for ${file.basename}. Local edits were preserved in memory and writes were paused to prevent overwrite.`,
           7000
         );
+      },
+      onWriteError: (file) => {
+        new Notice(`Could not save ${file.basename}. Your last change is not in the note yet.`, 7000);
       }
     });
 
     this.budgetFileService = new BudgetFileService(
       this.app,
-      async (file) => this.isBudgetMarkdownFile(file)
+      async (file) => this.isBudgetFile(file)
     );
 
     this.registerView(
@@ -94,14 +92,12 @@ export default class BudgetFlowPlugin extends Plugin {
         onClear: (container) => {
           this.clearDashboardContainer(container);
         },
-        onOpenSourceNote: (file) => {
-          void this.openBudgetSourceNoteForFile(file);
-        },
+        onOpenSourceNote: (file) => this.openSourceNote(leaf, file),
         canCreateNextMonth: (file) => this.canCreateNextMonthFromFile(file),
         onCreateNextMonth: (file) => {
           void this.createNextMonthBudgetFromFile(file);
         },
-        canSortItems: (file) => this.canSortItemsFromFile(file),
+        canSortItems: (file) => this.canEditItems(file),
         onSortItems: (file, sortBy) => {
           void this.sortItemsForFilePath(file.path, sortBy);
         },
@@ -111,25 +107,101 @@ export default class BudgetFlowPlugin extends Plugin {
       })
     );
 
-    this.registerEvent(
-      this.app.workspace.on('file-open', (file) => {
-        void this.handleFileOpen(file);
-      })
-    );
-
-    this.registerEvent(
-      this.app.vault.on('modify', (file) => {
-        if (!(file instanceof TFile)) {
-          return;
-        }
-        void this.refreshDashboardViewsForFile(file);
-      })
-    );
-
-    this.addRibbonIcon('wallet', 'Open Budget', () => {
+    this.registerOpening();
+    this.registerFileEvents();
+    this.registerCommands();
+    this.registerCli();
+    this.registerObsidianProtocolHandler('budgetbase', (params) => {
+      this.app.workspace.onLayoutReady(() => void this.openLink(params));
+    });
+    this.addRibbonIcon('wallet', 'Open budget', () => {
       void this.openBudgetFile();
     });
+  }
 
+  onunload() {
+    this.budgetPersistence?.dispose();
+  }
+
+  /** Called by Obsidian when Sync brought a new `data.json`. */
+  async onExternalSettingsChange() {
+    await this.loadSettings();
+  }
+
+  async saveSettings() {
+    await this.saveData({
+      settings: {
+        ...this.settings,
+        ...(this.syncedMobileUiScale === undefined ? {} : { mobileUiScale: this.syncedMobileUiScale })
+      }
+    });
+  }
+
+  setMobileUiScale(scale: number) {
+    const normalized = normalizeMobileUiScale(scale);
+    if (normalized === this.mobileUiScale) return;
+    this.mobileUiScale = normalized;
+    this.deviceStorage.saveMobileUiScale(normalized);
+  }
+
+  private async loadSettings(): Promise<Record<string, unknown>> {
+    const storedData: unknown = await this.loadData();
+    const data = isRecord(storedData) ? storedData : {};
+    const settings = isRecord(data.settings) ? data.settings : {};
+    this.settings = normalizeSettings(settings);
+    this.syncedMobileUiScale = settings.mobileUiScale;
+    return data;
+  }
+
+  private registerOpening() {
+    const { workspace } = this.app;
+    this.leafRouter = new BudgetLeafRouter<WorkspaceLeaf>({
+      dashboardType: BUDGET_DASHBOARD_VIEW_TYPE,
+      isBudgetPath: (path) => this.hasBudgetFrontmatter(path),
+      isLayoutReady: () => workspace.layoutReady
+    });
+    this.register(this.leafRouter.install(WorkspaceLeaf.prototype));
+
+    // For what the router cannot see: a note that Obsidian has not indexed yet, or a tab that was
+    // open before the plugin started.
+    this.registerEvent(workspace.on('file-open', (file) => {
+      const view = workspace.getActiveViewOfType(MarkdownView);
+      if (!file || view?.file !== file || this.leafRouter.isSourceTab(view.leaf, file.path)) return;
+      void this.replaceMarkdownView(view.leaf, file);
+    }));
+
+    this.registerEvent(workspace.on('file-menu', (menu, file, _source, leaf) => {
+      if (!leaf || !(file instanceof TFile) || !(leaf.view instanceof MarkdownView)) return;
+      if (leaf.view.file !== file || !this.hasBudgetFrontmatter(file.path)) return;
+      menu.addItem((item) => item
+        .setTitle(OPEN_DASHBOARD_TITLE)
+        .setIcon('wallet')
+        .onClick(() => void this.showDashboard(leaf, file)));
+    }));
+
+    const syncButtons = () => this.syncDashboardButtons();
+    workspace.onLayoutReady(syncButtons);
+    this.registerEvent(workspace.on('layout-change', syncButtons));
+    this.registerEvent(workspace.on('file-open', syncButtons));
+    this.registerEvent(this.app.metadataCache.on('changed', syncButtons));
+    this.register(() => {
+      this.dashboardButtons.forEach((button) => button.remove());
+      this.dashboardButtons.clear();
+    });
+  }
+
+  private registerFileEvents() {
+    this.registerEvent(this.app.vault.on('modify', (file) => {
+      if (file instanceof TFile) void this.refreshDashboardViewsForFilePath(file.path);
+    }));
+
+    this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
+      this.budgetPersistence.handleRename(oldPath, file.path);
+      if (file instanceof TFile) void this.refreshDashboardViewsForFilePath(file.path);
+    }));
+  }
+
+  private registerCommands() {
     this.addCommand({
       id: 'create-budget',
       name: 'Create new budget',
@@ -137,7 +209,6 @@ export default class BudgetFlowPlugin extends Plugin {
         void this.createNewBudget();
       }
     });
-
     this.addCommand({
       id: 'open-budget-view',
       name: 'Open budget dashboard',
@@ -145,63 +216,154 @@ export default class BudgetFlowPlugin extends Plugin {
         void this.openBudgetFile();
       }
     });
+    this.addCommand({
+      id: 'toggle-source',
+      name: 'Switch between dashboard and source note',
+      icon: 'file-text',
+      checkCallback: (checking) => {
+        const view = this.app.workspace.getActiveViewOfType(BudgetDashboardView)
+          ?? this.app.workspace.getActiveViewOfType(MarkdownView);
+        const file = view?.file;
+        if (!view || !file) return false;
+        const isDashboard = isBudgetDashboardView(view);
+        if (!isDashboard && !this.hasBudgetFrontmatter(file.path)) return false;
+        if (!checking) {
+          void (isDashboard ? this.openSourceNote(view.leaf, file) : this.showDashboard(view.leaf, file));
+        }
+        return true;
+      }
+    });
 
-    const activeFile = this.app.workspace.getActiveFile();
-    if (activeFile) {
-      void this.handleFileOpen(activeFile);
+    this.addDashboardCommand('add-item', 'Add item', 'plus', (view) => {
+      void view.requestAddItem();
+    }, (file) => this.canEditItems(file));
+    this.addDashboardCommand('create-next-month', 'Create next month budget', 'calendar-plus', (_view, file) => {
+      void this.createNextMonthBudgetFromFile(file);
+    }, (file) => this.canCreateNextMonthFromFile(file));
+    this.addDashboardCommand('undo', 'Undo last change', 'undo-2', (_view, file) => {
+      this.budgetPersistence.undo(file);
+    }, (file) => this.budgetPersistence.getUndoState(file.path).undo !== null);
+    this.addDashboardCommand('redo', 'Redo last change', 'redo-2', (_view, file) => {
+      this.budgetPersistence.redo(file);
+    }, (file) => this.budgetPersistence.getUndoState(file.path).redo !== null);
+
+    for (const { id, name, sortBy } of SORT_COMMANDS) {
+      this.addDashboardCommand(id, name, 'arrow-down-up', (_view, file) => {
+        void this.sortItemsForFilePath(file.path, sortBy);
+      }, (file) => this.canEditItems(file));
     }
   }
 
-  onunload() {
-    console.log('Unloading BudgetBase plugin');
-    this.app.workspace.detachLeavesOfType(BUDGET_DASHBOARD_VIEW_TYPE);
-    this.nextMonthEligibleFilePaths.clear();
-    this.sortEligibleFilePaths.clear();
-    this.nextMonthCreationInFlight.clear();
-    if (this.budgetPersistence) {
-      this.budgetPersistence.dispose();
+  /** A command that shows up only while a budget dashboard is active. */
+  private addDashboardCommand(
+    id: string,
+    name: string,
+    icon: string,
+    run: (view: BudgetDashboardView, file: TFile) => void,
+    isAvailable: (file: TFile) => boolean
+  ) {
+    this.addCommand({
+      id,
+      name,
+      icon,
+      checkCallback: (checking) => {
+        const view = this.app.workspace.getActiveViewOfType(BudgetDashboardView);
+        if (!view?.file || !isAvailable(view.file)) return false;
+        if (!checking) run(view, view.file);
+        return true;
+      }
+    });
+  }
+
+  /** Commands for `obsidian budgetbase:<action>`. A change goes through the same queue as an edit in the dashboard. */
+  private registerCli() {
+    if (!Platform.isDesktopApp) return;
+
+    const month = { value: '<YYYY-MM>', description: 'The month of the budget. The current month when left out' };
+    const add = (
+      command: string,
+      description: string,
+      flags: CliFlagTexts,
+      run: (params: CliParams) => Promise<unknown>
+    ) => {
+      this.registerCliHandler(`budgetbase:${command}`, description, { ...flags, month }, async (params) => {
+        try {
+          return JSON.stringify(await run(params), null, 2);
+        } catch (error) {
+          if (!(error instanceof CliError)) console.error('BudgetBase CLI command failed:', error);
+          return `Error: ${error instanceof Error ? error.message : String(error)}`;
+        }
+      });
+    };
+
+    add('show', 'Show a budget as JSON', {}, async (params) => {
+      const { file, data } = await this.readBudgetForCli(params);
+      return describeBudget(data, file.path);
+    });
+    add('add', 'Add an item to a budget', {
+      name: { value: '<name>', description: 'Name of the new item' },
+      amount: { value: '<amount>', description: 'Dollars each month' },
+      tag: { value: '<tag>', description: 'Tag of the item' },
+      account: { value: '<account>', description: 'Account the money comes from' }
+    }, async (params) => {
+      const { file, data } = await this.readBudgetForCli(params);
+      const item = buildItem(data, params);
+      return this.saveFromCli(file, appendItem(data, item), item);
+    });
+    add('set', 'Change an item, or one bill of a smoothed item', {
+      item: { value: '<name>', description: 'Name of the item to change' },
+      bill: { value: '<name>', description: 'Name of the bill to change, for a smoothed item' },
+      name: { value: '<name>', description: 'New name' },
+      amount: { value: '<amount>', description: 'New amount in dollars' },
+      tag: { value: '<tag>', description: 'New tag' },
+      account: { value: '<account>', description: 'New account. Leave the value empty to clear it' },
+      every: { value: '<interval>', description: 'How often the bill is due, such as "6 months"' },
+      due: { value: '<month>', description: 'A month in which the bill is due, such as Mar' }
+    }, async (params) => {
+      const { file, data } = await this.readBudgetForCli(params);
+      const changed = changeItem(data, params);
+      return this.saveFromCli(file, changed.data, changed.item);
+    });
+  }
+
+  private async readBudgetForCli(params: CliParams): Promise<{ file: TFile; data: BudgetData }> {
+    const month = params.month ?? this.budgetFileService.getCurrentMonth();
+    const file = this.budgetFileService.findBudgetFileForMonth(month);
+    const data = file && await this.resolveLatestBudgetSnapshotForFile(file);
+    if (!data) throw new CliError(`No budget for ${month}.`);
+    return { file, data };
+  }
+
+  private async saveFromCli(file: TFile, next: BudgetData, item: BudgetItem) {
+    if (this.budgetPersistence.getConflictState(file.path)) {
+      throw new CliError(`${file.basename} has an open conflict. Resolve it in the dashboard first.`);
     }
+    await this.budgetPersistence.updateBudgetFile(file, next);
+    if (!await this.budgetPersistence.waitForSave(file.path)) {
+      throw new CliError(`${file.basename} could not be saved. Open it in the dashboard.`);
+    }
+    const { month, left } = describeBudget(next, file.path);
+    return { month, item: describeItem(item), left };
   }
 
-  async loadSettings() {
-    const loadedData = this.normalizeStoredPluginData(await this.loadData());
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, loadedData.settings);
-    this.settings.mobileUiScale = normalizeMobileUiScale(this.settings.mobileUiScale);
-    this.persistedConflictsByFilePath = loadedData.conflictsByFilePath;
-  }
-
-  async saveSettings() {
-    await this.savePluginData();
-  }
-
-  private async handleFileOpen(file: TFile | null) {
+  /** `obsidian://budgetbase` opens the budget of this month, `?month=` another one, and `?add` the add card. */
+  private async openLink(params: ObsidianProtocolData) {
+    const file = params.month
+      ? this.budgetFileService.findBudgetFileForMonth(params.month)
+      : await this.budgetFileService.findCurrentBudgetFile();
     if (!file) {
+      new Notice(params.month ? `No budget for ${params.month}.` : 'No budget found.', 5000);
       return;
     }
 
-    if (file.extension !== 'md') {
-      return;
-    }
-
-    if (consumeAutoSwitchBypass(this.bypassedAutoSwitchFilePaths, file.path)) {
-      return;
-    }
-
-    if (isLeafOfViewType(this.app.workspace.activeLeaf, BUDGET_DASHBOARD_VIEW_TYPE)) {
-      return;
-    }
-
-    if (!(await this.isBudgetMarkdownFile(file))) {
-      return;
-    }
-
-    await this.openDashboardForFile(file);
+    const view = await this.openDashboardForFile(file);
+    if ('add' in params) await view?.requestAddItem();
   }
 
   private async renderDashboardViewContext(
     context: BudgetDashboardRenderContext
   ) {
-    const { container, file, isCurrent } = context;
+    const { container, file, isCurrent, addItemRequest } = context;
 
     const content = await this.app.vault.cachedRead(file);
     if (!isCurrent()) {
@@ -224,7 +386,7 @@ export default class BudgetFlowPlugin extends Plugin {
       }
 
       this.setSortEligibility(file.path, Boolean(restoredConflictData.compensation));
-      this.renderBudgetView(container, file, restoredConflictData);
+      this.renderBudgetView(container, file, restoredConflictData, addItemRequest);
       return;
     }
 
@@ -235,32 +397,30 @@ export default class BudgetFlowPlugin extends Plugin {
 
     this.setNextMonthEligibility(file.path, true);
     this.setSortEligibility(file.path, Boolean(latestData.compensation));
-    this.renderBudgetView(container, file, latestData);
+    this.renderBudgetView(container, file, latestData, addItemRequest);
   }
 
   private renderBudgetView(
     container: HTMLElement,
     file: TFile,
     data: BudgetData,
-    conflictState: BudgetConflictState | null = this.budgetPersistence.getConflictState(file.path)
+    addItemRequest: number
   ) {
+    const conflictState: BudgetConflictState | null = this.budgetPersistence.getConflictState(file.path);
     render(
       h(BudgetView, {
         data,
         conflictState,
-        mobileUiScale: normalizeMobileUiScale(this.settings.mobileUiScale),
+        hostWindow: container.win,
+        addItemRequest,
+        mobileUiScale: this.mobileUiScale,
         onUpdate: (update: BudgetDataUpdate, options?: BudgetUpdateOptions) => {
           void this.budgetPersistence.updateBudgetFile(file, update, options);
         },
         undoState: this.budgetPersistence.getUndoState(file.path),
         onUndo: (stepId: number) => this.budgetPersistence.undo(file, stepId),
         onRedo: (stepId: number) => this.budgetPersistence.redo(file, stepId),
-        onMobileUiScaleChange: (scale: number) => {
-          const normalized = normalizeMobileUiScale(scale);
-          if (normalized === this.settings.mobileUiScale) return;
-          this.settings.mobileUiScale = normalized;
-          void this.saveSettings();
-        },
+        onMobileUiScaleChange: (scale: number) => this.setMobileUiScale(scale),
         onResolveConflict: async (strategy: ConflictResolutionStrategy) => {
           await this.budgetPersistence.resolveConflict(file.path, strategy);
           await this.refreshDashboardViewsForFilePath(file.path);
@@ -280,24 +440,15 @@ export default class BudgetFlowPlugin extends Plugin {
     this.setNextMonthEligibility(file.path, false);
     this.setSortEligibility(file.path, false);
 
-    const message = document.createElement('div');
-    message.className = 'budgetbase-dashboard-empty';
-
-    const heading = document.createElement('div');
-    heading.className = 'budgetbase-dashboard-empty-title';
-    heading.textContent = 'This note is no longer a budget file.';
-
-    const detail = document.createElement('p');
-    detail.className = 'budgetbase-dashboard-empty-detail';
-    detail.textContent = `Open ${file.basename} as Markdown to edit or restore frontmatter type: budget.`;
-
-    message.appendChild(heading);
-    message.appendChild(detail);
-    container.appendChild(message);
-  }
-
-  private async refreshDashboardViewsForFile(file: TFile) {
-    await this.refreshDashboardViewsForFilePath(file.path);
+    const message = container.createDiv({ cls: 'budgetbase-dashboard-empty' });
+    message.createDiv({
+      cls: 'budgetbase-dashboard-empty-title',
+      text: 'This note is no longer a budget file.'
+    });
+    message.createEl('p', {
+      cls: 'budgetbase-dashboard-empty-detail',
+      text: `Open ${file.basename} as Markdown to edit or restore frontmatter type: budget.`
+    });
   }
 
   private async refreshDashboardViewsForFilePath(filePath: string) {
@@ -315,68 +466,60 @@ export default class BudgetFlowPlugin extends Plugin {
     }
   }
 
-  private getOrCreateDashboardLeaf(): WorkspaceLeaf {
-    const existingLeaves = this.app.workspace.getLeavesOfType(BUDGET_DASHBOARD_VIEW_TYPE);
-    const reusableLeaf = selectReusableDashboardLeaf(existingLeaves);
-    if (reusableLeaf) {
-      return reusableLeaf;
-    }
-
-    return this.app.workspace.getLeaf(false);
+  /** Goes to the tab that shows this budget already. Without one, it opens in the current tab. */
+  private async openDashboardForFile(file: TFile): Promise<BudgetDashboardView | null> {
+    const { workspace } = this.app;
+    const openLeaf = workspace.getLeavesOfType(BUDGET_DASHBOARD_VIEW_TYPE)
+      .find((leaf) => leaf.getViewState().state?.file === file.path);
+    const leaf = openLeaf ?? workspace.getLeaf(false);
+    if (!openLeaf) await this.showDashboard(leaf, file);
+    await workspace.revealLeaf(leaf);
+    workspace.setActiveLeaf(leaf, { focus: true });
+    return isBudgetDashboardView(leaf.view) ? leaf.view : null;
   }
 
-  private async openDashboardForFile(file: TFile) {
-    const leaf = this.getOrCreateDashboardLeaf();
+  private async showDashboard(leaf: WorkspaceLeaf, file: TFile): Promise<void> {
     await leaf.setViewState({
       type: BUDGET_DASHBOARD_VIEW_TYPE,
       state: { file: file.path },
       active: true
     });
-    this.app.workspace.setActiveLeaf(leaf, { focus: true });
   }
 
-  private findDashboardLeafForFile(filePath: string): WorkspaceLeaf | null {
-    const activeLeaf = this.app.workspace.activeLeaf;
-    if (
-      activeLeaf
-      && isBudgetDashboardView(activeLeaf.view)
-      && activeLeaf.view.file?.path === filePath
-    ) {
-      return activeLeaf;
-    }
-
-    const leaves = this.app.workspace.getLeavesOfType(BUDGET_DASHBOARD_VIEW_TYPE);
-    for (const leaf of leaves) {
-      const view = leaf.view;
-      if (!isBudgetDashboardView(view) || view.file?.path !== filePath) {
-        continue;
-      }
-      return leaf;
-    }
-
-    return null;
+  private async openSourceNote(leaf: WorkspaceLeaf, file: TFile): Promise<void> {
+    this.leafRouter.requestSource(leaf, file.path);
+    await leaf.setViewState({
+      type: 'markdown',
+      state: { file: file.path },
+      active: true
+    });
   }
 
-  private async openBudgetSourceNoteForFile(file: TFile) {
-    const leaf = this.findDashboardLeafForFile(file.path) ?? this.app.workspace.activeLeaf;
-    if (!leaf) {
-      new Notice(`Unable to open source note for ${file.basename}.`, 4000);
-      return;
+  /** A tab drops a new view while it still opens the last one, so this tries until the view is there. */
+  private async replaceMarkdownView(leaf: WorkspaceLeaf, file: TFile): Promise<void> {
+    if (!(await this.isBudgetFile(file))) return;
+    for (let attempt = 0; attempt < OPEN_ATTEMPTS; attempt++) {
+      const { view } = leaf;
+      if (!(view instanceof MarkdownView) || view.file !== file || this.leafRouter.isSourceTab(leaf, file.path)) return;
+      await this.showDashboard(leaf, file);
+      await sleep(OPEN_RETRY_MS);
     }
+  }
 
-    this.bypassedAutoSwitchFilePaths.add(file.path);
-
-    try {
-      await leaf.setViewState({
-        type: 'markdown',
-        state: { file: file.path },
-        active: true
-      });
-      this.app.workspace.setActiveLeaf(leaf, { focus: true });
-    } catch (error) {
-      this.bypassedAutoSwitchFilePaths.delete(file.path);
-      console.error('Failed to open budget source note:', error);
-      new Notice(`Failed to open source note for ${file.basename}.`, 4000);
+  private syncDashboardButtons() {
+    const openViews = new Set<MarkdownView>();
+    for (const { view } of this.app.workspace.getLeavesOfType('markdown')) {
+      if (!(view instanceof MarkdownView) || !view.file || !this.hasBudgetFrontmatter(view.file.path)) continue;
+      openViews.add(view);
+      if (this.dashboardButtons.has(view)) continue;
+      this.dashboardButtons.set(view, view.addAction('wallet', OPEN_DASHBOARD_TITLE, () => {
+        if (view.file) void this.showDashboard(view.leaf, view.file);
+      }));
+    }
+    for (const [view, button] of this.dashboardButtons) {
+      if (openViews.has(view)) continue;
+      button.remove();
+      this.dashboardButtons.delete(view);
     }
   }
 
@@ -418,10 +561,6 @@ export default class BudgetFlowPlugin extends Plugin {
   }
 
   private canCreateNextMonthFromFile(file: TFile): boolean {
-    if (!file.path) {
-      return false;
-    }
-
     if (this.nextMonthCreationInFlight.has(file.path)) {
       return false;
     }
@@ -429,11 +568,8 @@ export default class BudgetFlowPlugin extends Plugin {
     return this.nextMonthEligibleFilePaths.has(file.path);
   }
 
-  private canSortItemsFromFile(file: TFile): boolean {
-    if (!file.path) {
-      return false;
-    }
-
+  /** False while the budget has no gross pay, because the items are locked then. */
+  private canEditItems(file: TFile): boolean {
     return this.sortEligibleFilePaths.has(file.path);
   }
 
@@ -456,17 +592,17 @@ export default class BudgetFlowPlugin extends Plugin {
   }
 
   private async sortItemsForFilePath(filePath: string, sortBy: ItemSortOption): Promise<void> {
-    const abstractFile = this.app.vault.getAbstractFileByPath(filePath);
-    if (!(abstractFile instanceof TFile)) {
+    const file = this.app.vault.getFileByPath(filePath);
+    if (!file) {
       return;
     }
 
-    const latestBudget = await this.resolveLatestBudgetSnapshotForFile(abstractFile);
+    const latestBudget = await this.resolveLatestBudgetSnapshotForFile(file);
     if (!latestBudget || !latestBudget.compensation) {
       return;
     }
 
-    await this.budgetPersistence.updateBudgetFile(abstractFile, (prev) => {
+    await this.budgetPersistence.updateBudgetFile(file, (prev) => {
       if (!prev.compensation) {
         return prev;
       }
@@ -476,7 +612,7 @@ export default class BudgetFlowPlugin extends Plugin {
   }
 
   private async resolveLatestBudgetSnapshotForFile(file: TFile): Promise<BudgetData | null> {
-    const sourceContent = await this.app.vault.cachedRead(file);
+    const sourceContent = await this.app.vault.read(file);
     const parsed = parseBudgetMarkdown(sourceContent);
     if (parsed && parsed.type === 'budget') {
       return this.budgetPersistence.getLatestData(file.path, parsed, sourceContent);
@@ -485,14 +621,18 @@ export default class BudgetFlowPlugin extends Plugin {
     return this.budgetPersistence.getLatestDataFromConflict(file.path, sourceContent);
   }
 
-  private async isBudgetMarkdownFile(file: TFile): Promise<boolean> {
-    const content = await this.app.vault.cachedRead(file);
-    const parsed = parseBudgetMarkdown(content);
-    return !!parsed && parsed.type === 'budget';
+  private hasBudgetFrontmatter(path: string): boolean {
+    return this.app.metadataCache.getCache(path)?.frontmatter?.type === 'budget';
+  }
+
+  private async isBudgetFile(file: TFile): Promise<boolean> {
+    if (this.app.metadataCache.getFileCache(file)) return this.hasBudgetFrontmatter(file.path);
+    // Obsidian has not indexed this note yet.
+    return parseBudgetMarkdown(await this.app.vault.cachedRead(file))?.type === 'budget';
   }
 
   private async openBudgetFile() {
-    const budgetFile = await this.budgetFileService.findMostRelevantBudgetFile();
+    const budgetFile = await this.budgetFileService.findCurrentBudgetFile();
     if (budgetFile) {
       await this.openDashboardForFile(budgetFile);
       return;
@@ -509,74 +649,6 @@ export default class BudgetFlowPlugin extends Plugin {
 
     await this.openDashboardForFile(file);
   }
-
-  private async savePluginData() {
-    await this.saveData({
-      settings: this.settings,
-      conflictsByFilePath: this.persistedConflictsByFilePath
-    });
-  }
-
-  private normalizeStoredPluginData(rawData: unknown): StoredPluginData {
-    const empty: StoredPluginData = {
-      settings: {},
-      conflictsByFilePath: {}
-    };
-
-    if (!isRecord(rawData)) {
-      return empty;
-    }
-
-    const hasEnvelopeShape = Object.prototype.hasOwnProperty.call(rawData, 'settings')
-      || Object.prototype.hasOwnProperty.call(rawData, 'conflictsByFilePath');
-
-    if (!hasEnvelopeShape) {
-      return {
-        settings: rawData as Partial<BudgetFlowSettings>,
-        conflictsByFilePath: {}
-      };
-    }
-
-    return {
-      settings: isRecord(rawData.settings)
-        ? rawData.settings as Partial<BudgetFlowSettings>
-        : {},
-      conflictsByFilePath: normalizeConflictsByPath(rawData.conflictsByFilePath)
-    };
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function isBudgetWriteConflict(value: unknown): value is BudgetWriteConflict {
-  if (!isRecord(value)) {
-    return false;
-  }
-
-  return value.reason === 'external-content-diverged'
-    && typeof value.remoteContentParsable === 'boolean'
-    && value.localEditsPreserved === true
-    && typeof value.pendingLocalSerialized === 'string'
-    && typeof value.remoteContentAtConflict === 'string'
-    && typeof value.latestRemoteContent === 'string'
-    && typeof value.baseContentAtConflict === 'string'
-    && typeof value.detectedAt === 'number';
-}
-
-function normalizeConflictsByPath(value: unknown): PersistedBudgetConflictsByPath {
-  if (!isRecord(value)) {
-    return {};
-  }
-
-  const next: PersistedBudgetConflictsByPath = {};
-  for (const [filePath, conflictValue] of Object.entries(value)) {
-    if (isBudgetWriteConflict(conflictValue)) {
-      next[filePath] = { ...conflictValue };
-    }
-  }
-  return next;
 }
 
 const YEAR_MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;

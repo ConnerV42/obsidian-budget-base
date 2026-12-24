@@ -22,7 +22,7 @@ function makeFile(path: string): BudgetDashboardPaneMenuFile {
 class MockMenuItem {
   title: string | null = null;
   icon: string | null = null;
-  clickHandler: ((evt: MouseEvent | KeyboardEvent) => any) | null = null;
+  clickHandler: ((evt: MouseEvent | KeyboardEvent) => unknown) | null = null;
 
   setTitle(title: string | DocumentFragment): this {
     this.title = typeof title === 'string' ? title : title.textContent || '';
@@ -34,7 +34,7 @@ class MockMenuItem {
     return this;
   }
 
-  onClick(callback: (evt: MouseEvent | KeyboardEvent) => any): this {
+  onClick(callback: (evt: MouseEvent | KeyboardEvent) => unknown): this {
     this.clickHandler = callback;
     return this;
   }
@@ -43,9 +43,9 @@ class MockMenuItem {
 class MockMenu {
   readonly items: MockMenuItem[] = [];
 
-  addItem(cb: (item: BudgetDashboardPaneMenuItem) => any): this {
+  addItem(cb: (item: BudgetDashboardPaneMenuItem) => unknown): this {
     const item = new MockMenuItem();
-    cb(item as unknown as BudgetDashboardPaneMenuItem);
+    cb(item);
     this.items.push(item);
     return this;
   }

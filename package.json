@@ -1,6 +1,6 @@
 {
   "name": "obsidian-budgetbase",
-  "version": "0.1.0",
+  "version": "0.1.25",
   "description": "Budget allocation tracking for Obsidian - markdown underneath, rich UI on top",
   "main": "main.js",
   "scripts": {
@@ -8,27 +8,30 @@
     "build": "node esbuild.config.mjs production",
     "test": "vitest run",
     "test:watch": "vitest",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
     "bump:manifest": "node scripts/bump-manifest-version.mjs",
     "verify:deploy": "node scripts/verify-plugin-copy.mjs",
     "deploy:mobile-ready": "npm run bump:manifest && make deploy && make verify-deploy"
   },
   "keywords": [
     "obsidian",
+    "obsidian-plugin",
     "budget",
-    "finance",
-    "visx"
+    "finance"
   ],
   "author": "Conner Verret",
   "license": "MIT",
   "devDependencies": {
     "@testing-library/preact": "^3.2.4",
     "@types/node": "^20.0.0",
-    "builtin-modules": "^3.3.0",
     "esbuild": "^0.27.2",
-    "esbuild-plugin-copy": "^2.1.0",
+    "eslint": "9.39.5",
+    "eslint-plugin-obsidianmd": "0.6.0",
     "jsdom": "^27.4.0",
-    "obsidian": "latest",
+    "obsidian": "1.16.0",
     "typescript": "^5.3.0",
+    "typescript-eslint": "8.77.0",
     "vitest": "^4.0.18"
   },
   "dependencies": {

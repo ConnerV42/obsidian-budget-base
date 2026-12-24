@@ -5,17 +5,14 @@ describe('LatestWriteQueue', () => {
   it('applies updates against latest state and flushes newest snapshot', async () => {
     const queue = new LatestWriteQueue({ value: 0 });
     const writes: number[] = [];
-    let releaseFirstWrite: (() => void) | null = null;
+    let releaseFirstWrite = () => {};
+    const firstWriteGate = new Promise<void>((resolve) => { releaseFirstWrite = resolve; });
     let writeCount = 0;
 
     const writer = async (snapshot: { value: number }) => {
       writeCount += 1;
       writes.push(snapshot.value);
-      if (writeCount === 1) {
-        await new Promise<void>((resolve) => {
-          releaseFirstWrite = resolve;
-        });
-      }
+      if (writeCount === 1) await firstWriteGate;
     };
 
     queue.apply(prev => ({ value: prev.value + 1 })); // 1
@@ -23,9 +20,6 @@ describe('LatestWriteQueue', () => {
     queue.apply(prev => ({ value: prev.value + 1 })); // 2
     queue.apply(prev => ({ value: prev.value + 1 })); // 3
 
-    if (!releaseFirstWrite) {
-      throw new Error('Expected first write gate to be initialized.');
-    }
     releaseFirstWrite();
     const success = await flushPromise;
 

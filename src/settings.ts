@@ -1,86 +1,70 @@
-import { App, PluginSettingTab, Setting } from 'obsidian';
+import { PluginSettingTab } from 'obsidian';
+import type { App, SettingDefinitionItem } from 'obsidian';
 import type BudgetFlowPlugin from './main';
-import {
-  DEFAULT_MOBILE_UI_SCALE,
-  MAX_MOBILE_UI_SCALE,
-  MIN_MOBILE_UI_SCALE,
-  normalizeMobileUiScale
-} from './mobileUiScale';
-
-export interface BudgetFlowSettings {
-  defaultIncome: number;
-  defaultCategories: string[];
-  mobileUiScale: number;
-}
-
-export const DEFAULT_SETTINGS: BudgetFlowSettings = {
-  defaultIncome: 0,
-  defaultCategories: ['Savings', 'Investments', 'Fixed Expenses', 'Subscriptions', 'Discretionary'],
-  mobileUiScale: DEFAULT_MOBILE_UI_SCALE,
-};
+import { DEFAULT_SETTINGS, normalizeSettings, parseCategoryList } from './settingsModel';
+import { DEFAULT_MOBILE_UI_SCALE, MAX_MOBILE_UI_SCALE, MIN_MOBILE_UI_SCALE } from './mobileUiScale';
 
 export class BudgetFlowSettingTab extends PluginSettingTab {
-  plugin: BudgetFlowPlugin;
-
-  constructor(app: App, plugin: BudgetFlowPlugin) {
-    super(app, plugin);
-    this.plugin = plugin;
+  constructor(app: App, private readonly budgetPlugin: BudgetFlowPlugin) {
+    super(app, budgetPlugin);
   }
 
-  display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    return [
+      {
+        name: 'Dashboard size',
+        desc: 'Size of text and rows on a phone or tablet. A pinch in the dashboard changes it too. Each device keeps its own size.',
+        aliases: ['zoom', 'scale', 'mobile'],
+        control: {
+          type: 'slider',
+          key: 'mobileUiScale',
+          min: MIN_MOBILE_UI_SCALE,
+          max: MAX_MOBILE_UI_SCALE,
+          step: 0.05,
+          defaultValue: DEFAULT_MOBILE_UI_SCALE,
+          displayFormat: (value) => `${Math.round(value * 100)}%`
+        }
+      },
+      {
+        type: 'group',
+        heading: 'New budgets',
+        items: [
+          {
+            name: 'Gross pay',
+            desc: 'A new budget starts with this amount.',
+            control: { type: 'number', key: 'defaultIncome', min: 0, defaultValue: DEFAULT_SETTINGS.defaultIncome }
+          },
+          {
+            name: 'Categories',
+            desc: 'A new budget gets one item for each category. Put a comma between them.',
+            control: {
+              type: 'textarea',
+              key: 'defaultCategories',
+              defaultValue: DEFAULT_SETTINGS.defaultCategories.join(', ')
+            }
+          }
+        ]
+      }
+    ];
+  }
 
-    containerEl.createEl('h2', { text: 'Budget Flow Settings' });
+  getControlValue(key: string): unknown {
+    const { settings, mobileUiScale } = this.budgetPlugin;
+    if (key === 'mobileUiScale') return mobileUiScale;
+    if (key === 'defaultCategories') return settings.defaultCategories.join(', ');
+    return settings.defaultIncome;
+  }
 
-    // Display Section
-    containerEl.createEl('h3', { text: 'Display' });
-
-    new Setting(containerEl)
-      .setName('Default gross')
-      .setDesc('Pre-fill this gross amount when creating new budgets')
-      .addText((text) =>
-        text
-          .setPlaceholder('0')
-          .setValue(String(this.plugin.settings.defaultIncome))
-          .onChange(async (value) => {
-            const num = parseInt(value) || 0;
-            this.plugin.settings.defaultIncome = num;
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName('Mobile UI scale')
-      .setDesc('Pinch zoom baseline on mobile devices (50% to 135%)')
-      .addSlider((slider) =>
-        slider
-          .setLimits(MIN_MOBILE_UI_SCALE, MAX_MOBILE_UI_SCALE, 0.01)
-          .setDynamicTooltip()
-          .setValue(normalizeMobileUiScale(this.plugin.settings.mobileUiScale))
-          .onChange(async (value) => {
-            this.plugin.settings.mobileUiScale = normalizeMobileUiScale(value);
-            await this.plugin.saveSettings();
-          })
-      );
-
-    // Categories Section
-    containerEl.createEl('h3', { text: 'Default Categories' });
-
-    new Setting(containerEl)
-      .setName('Default categories')
-      .setDesc('Categories to include in new budgets (comma-separated)')
-      .addTextArea((text) =>
-        text
-          .setPlaceholder('Savings, Investments, Fixed Expenses...')
-          .setValue(this.plugin.settings.defaultCategories.join(', '))
-          .onChange(async (value) => {
-            this.plugin.settings.defaultCategories = value
-              .split(',')
-              .map((s) => s.trim())
-              .filter((s) => s.length > 0);
-            await this.plugin.saveSettings();
-          })
-      );
+  async setControlValue(key: string, value: unknown): Promise<void> {
+    if (key === 'mobileUiScale') {
+      this.budgetPlugin.setMobileUiScale(Number(value));
+      return;
+    }
+    const { settings } = this.budgetPlugin;
+    this.budgetPlugin.settings = normalizeSettings({
+      ...settings,
+      [key]: key === 'defaultCategories' ? parseCategoryList(String(value)) : value
+    });
+    await this.budgetPlugin.saveSettings();
   }
 }

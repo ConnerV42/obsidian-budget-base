@@ -38,6 +38,21 @@ export class BudgetFileService {
     return null;
   }
 
+  /** The budget of one month, `YYYY-MM`. The newest one when a month has more. */
+  findBudgetFileForMonth(month: string): TFile | null {
+    const files = this.app.vault.getMarkdownFiles()
+      .filter((file) => {
+        const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+        return frontmatter?.type === 'budget' && String(frontmatter.month) === month;
+      })
+      .sort((a, b) => b.stat.mtime - a.stat.mtime);
+    return files[0] ?? null;
+  }
+
+  async findCurrentBudgetFile(): Promise<TFile | null> {
+    return this.findBudgetFileForMonth(this.getCurrentMonth()) ?? this.findMostRelevantBudgetFile();
+  }
+
   async createNewBudgetFile(settings: NewBudgetTemplateSettings): Promise<TFile> {
     const month = this.getCurrentMonth();
     const fileName = `${month}-budget.md`;
@@ -68,7 +83,7 @@ export class BudgetFileService {
     return this.app.vault.create(filePath, content);
   }
 
-  private getCurrentMonth(): string {
+  getCurrentMonth(): string {
     const date = this.now();
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
   }

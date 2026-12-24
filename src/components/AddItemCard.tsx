@@ -4,6 +4,7 @@ import { BudgetItem, normalizeAccount } from '../parser';
 import { getContrastTextColor, getFaintColorClass, normalizeTag } from '../tagUtils';
 import { collectAccountOptions, rankLabels } from './AccountSuggest';
 import { UndoButton, UndoNotice } from './UndoBar';
+import { blurInside } from './domFocus';
 
 const DEFAULT_TAG = 'Item';
 const SMOOTHED_TAG = 'Smoothed';
@@ -40,8 +41,8 @@ type PickKind = keyof AddItemPick;
 
 const isSameLabel = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
-const isTouchScreen = (): boolean =>
-  typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+const isTouchScreen = (element: HTMLElement | null): boolean =>
+  element?.ownerDocument.defaultView?.matchMedia?.('(pointer: coarse)').matches ?? false;
 
 /** Labels stay where they are while the card is open; new ones go to the end. */
 function useStableOptions(labels: string[], selected: string): string[] {
@@ -122,10 +123,9 @@ export function AddItemCard({
     const base = draftRef.current?.kind === kind ? pick : applyDraft();
     setDraft(null);
     onPickChange({ ...base, [kind]: isSameLabel(base[kind], label) ? '' : label });
-    if (!isTouchScreen()) return;
+    if (!isTouchScreen(cardRef.current)) return;
     // The phone keyboard covers the rest of the card, and the Add button is next.
-    const active = document.activeElement;
-    if (active instanceof HTMLInputElement) active.blur();
+    blurInside(cardRef.current);
     footRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   };
 
@@ -151,7 +151,7 @@ export function AddItemCard({
     setName('');
     setAmount('');
     // Ready for the next name, but a phone keyboard that is closed stays closed.
-    if (!isTouchScreen() || document.activeElement instanceof HTMLInputElement) {
+    if (!isTouchScreen(cardRef.current) || cardRef.current?.ownerDocument.activeElement?.tagName === 'INPUT') {
       nameRef.current?.focus({ preventScroll: true });
     }
   };

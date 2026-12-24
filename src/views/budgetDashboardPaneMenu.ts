@@ -8,11 +8,11 @@ export interface BudgetDashboardPaneMenuFile {
 export interface BudgetDashboardPaneMenuItem {
   setTitle(title: string): this;
   setIcon(icon: string | null): this;
-  onClick(callback: (evt: MouseEvent | KeyboardEvent) => any): this;
+  onClick(callback: (evt: MouseEvent | KeyboardEvent) => unknown): this;
 }
 
 export interface BudgetDashboardPaneMenu {
-  addItem(cb: (item: BudgetDashboardPaneMenuItem) => any): this;
+  addItem(cb: (item: BudgetDashboardPaneMenuItem) => unknown): this;
 }
 
 export interface BudgetDashboardPaneMenuOptions<TFile extends BudgetDashboardPaneMenuFile> {

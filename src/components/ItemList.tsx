@@ -1,5 +1,7 @@
 import { h } from 'preact';
+import type { TargetedKeyboardEvent, TargetedMouseEvent } from 'preact';
 import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks';
+import type { MutableRef } from 'preact/hooks';
 import { BudgetItem, BudgetItemField, getTagColor, normalizeAccount } from '../parser';
 import { ItemSortOption, detectItemSort } from '../sorting';
 import { BudgetBill, hasBills } from '../bills';
@@ -11,6 +13,7 @@ import { EditCommitGuard } from './editCommitGuard';
 import { AccountSuggestInput, collectAccountOptions } from './AccountSuggest';
 import { AddItemCard, AddItemPick, NewItem } from './AddItemCard';
 import type { UndoNotice } from './UndoBar';
+import { blurInside } from './domFocus';
 import { isTypingInTextField } from '../views/textFieldFocus';
 import { useRowIds } from './rowIds';
 import { RowElements, useRowDrag } from './useRowDrag';
@@ -31,6 +34,10 @@ interface ItemListProps {
   restoreCount?: number;
   /** Shown in the add card, for an item that was added there. */
   addUndoNotice?: UndoNotice | null;
+  /** Goes up by one when a command or a link asks for the add card. */
+  addItemRequest?: number;
+  /** The last request that opened the card. Held by the parent, because the phone layout unmounts this list. */
+  openedAddRequestRef?: MutableRef<number>;
 }
 
 type EditingField = { index: number; field: BudgetItemField } | null;
@@ -103,7 +110,9 @@ export function ItemList({
   onReorderItem,
   onSortItems,
   restoreCount = 0,
-  addUndoNotice = null
+  addUndoNotice = null,
+  addItemRequest = 0,
+  openedAddRequestRef
 }: ItemListProps) {
   // Get color for tag (custom colors override defaults)
   const getColor = (tag: string) => {
@@ -150,8 +159,7 @@ export function ItemList({
   // Saves an edit that is still open. An iPhone keeps the focus in the input when a button
   // is tapped, and not every browser fires blur when the input is removed.
   const finishEdit = () => {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && active !== rowsRef.current && rowsRef.current?.contains(active)) active.blur();
+    blurInside(rowsRef.current);
   };
 
   const toggleBills = (index: number) => {
@@ -222,9 +230,17 @@ export function ItemList({
       }
     };
 
-    document.addEventListener('pointerdown', handlePointerDownOutside);
-    return () => document.removeEventListener('pointerdown', handlePointerDownOutside);
+    const doc = listRef.current?.ownerDocument;
+    doc?.addEventListener('pointerdown', handlePointerDownOutside);
+    return () => doc?.removeEventListener('pointerdown', handlePointerDownOutside);
   }, []);
+
+  useEffect(() => {
+    if (disabled || !openedAddRequestRef || openedAddRequestRef.current === addItemRequest) return;
+    openedAddRequestRef.current = addItemRequest;
+    finishEdit();
+    setIsAdding(true);
+  }, [addItemRequest, disabled]);
 
   const startEditing = (index: number, field: BudgetItemField, currentValue: string | number) => {
     if (disabled) return;
@@ -350,14 +366,14 @@ export function ItemList({
     });
   };
 
-  const handleDeleteClick = (e: h.JSX.TargetedMouseEvent<HTMLButtonElement>, index: number) => {
+  const handleDeleteClick = (e: TargetedMouseEvent<HTMLButtonElement>, index: number) => {
     e.stopPropagation();
     // The next row slides under the pointer, and the rest of a double click must not hit it.
     if (e.detail > 1) return;
     deleteRow(index);
   };
 
-  const handleRowsKeyDown = (e: h.JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
+  const handleRowsKeyDown = (e: TargetedKeyboardEvent<HTMLDivElement>) => {
     const target = e.target as Element;
     if (disabled || editing || isTypingInTextField(target) || target.closest('.budget-bill-sheet')) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;
@@ -618,7 +634,7 @@ export function ItemList({
             enterKeyHint="done"
             autoCapitalize="off"
             autoComplete="off"
-            spellCheck={false}
+            spellcheck={false}
             onInput={(e) => setEditValue((e.target as HTMLInputElement).value)}
             onBlur={saveEdit}
             onKeyDown={handleKeyDown}
@@ -653,7 +669,7 @@ export function ItemList({
           else rowElementsRef.current.delete(id);
         }}
         className={`budget-item-group ${stateClasses}`}
-        style={{ '--budget-row-color': getColor(item.tag) } as h.JSX.CSSProperties}
+        style={{ '--budget-row-color': getColor(item.tag) }}
       >
         <div
           className={`budget-item ${addedId === id ? 'just-added' : ''}`}

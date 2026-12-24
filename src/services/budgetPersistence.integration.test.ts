@@ -98,7 +98,7 @@ function createService(
 ): BudgetPersistenceService {
   return new BudgetPersistenceService({
     readFile: (target) => vault.readFile(target),
-    writeFile: (target, content) => vault.writeFile(target, content),
+    changeFile: async (target, change) => vault.writeFile(target, change(await vault.readFile(target))),
     getFileByPath: (filePath) => vault.getFileByPath(filePath),
     parseBudget: (content) => parseBudgetMarkdown(content),
     serializeBudget: (data) => serializeBudgetMarkdown(data),

@@ -121,7 +121,7 @@ describe('BudgetHeader compensation equation', () => {
     const equation = screen.getByLabelText('Compensation equation');
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit gross pay' }));
-    const grossInput = screen.getByLabelText('Gross pay') as HTMLInputElement;
+    const grossInput = screen.getByLabelText<HTMLInputElement>('Gross pay');
     expect(grossInput.value).toBe('10000.00');
 
     fireEvent.input(grossInput, { target: { value: '10000.25' } });
@@ -141,7 +141,7 @@ describe('BudgetHeader compensation equation', () => {
     expect(grossTerm.querySelector('.budget-comp-read-proxy')).toBeTruthy();
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit gross pay' }));
-    const grossInput = screen.getByLabelText('Gross pay') as HTMLInputElement;
+    const grossInput = screen.getByLabelText<HTMLInputElement>('Gross pay');
     expect(grossTerm.querySelector('.budget-comp-edit-slot')).toBeTruthy();
     expect(grossTerm.querySelector('.budget-comp-read-proxy')).toBeNull();
     expect(grossInput.getAttribute('inputmode')).toBeNull();
@@ -161,7 +161,7 @@ describe('BudgetHeader compensation equation', () => {
     expect(equation.textContent).toContain('$10,125');
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit tax percent' }));
-    const taxInput = screen.getByLabelText('Tax percent') as HTMLInputElement;
+    const taxInput = screen.getByLabelText<HTMLInputElement>('Tax percent');
     expect(taxInput.getAttribute('inputmode')).toBeNull();
     expect(taxInput.getAttribute('enterkeyhint')).toBe('done');
   });
@@ -171,7 +171,7 @@ describe('BudgetHeader compensation equation', () => {
     const equation = screen.getByLabelText('Compensation equation');
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit tax percent' }));
-    const taxInput = screen.getByLabelText('Tax percent') as HTMLInputElement;
+    const taxInput = screen.getByLabelText<HTMLInputElement>('Tax percent');
     expect(taxInput.value).toBe('25.00');
 
     fireEvent.input(taxInput, { target: { value: '24.75' } });
@@ -208,7 +208,7 @@ describe('BudgetHeader compensation equation', () => {
     expect(within(equation).getByRole('button', { name: 'Edit pre-tax benefits' }).textContent).toBe('$0');
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit pre-tax benefits' }));
-    const benefitsInput = screen.getByLabelText('Pre-tax benefits') as HTMLInputElement;
+    const benefitsInput = screen.getByLabelText<HTMLInputElement>('Pre-tax benefits');
     expect(benefitsInput.value).toBe('0.00');
     expect(benefitsInput.getAttribute('inputmode')).toBeNull();
     expect(benefitsInput.getAttribute('enterkeyhint')).toBe('done');
@@ -224,7 +224,7 @@ describe('BudgetHeader compensation equation', () => {
     expect(snapshots[snapshots.length - 1]?.benefits).toBe(500);
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit pre-tax benefits' }));
-    const benefitsInputAgain = screen.getByLabelText('Pre-tax benefits') as HTMLInputElement;
+    const benefitsInputAgain = screen.getByLabelText<HTMLInputElement>('Pre-tax benefits');
     expect(benefitsInputAgain.value).toBe('500.00');
     fireEvent.input(benefitsInputAgain, { target: { value: '0' } });
     fireEvent.blur(benefitsInputAgain);
@@ -250,7 +250,7 @@ describe('BudgetHeader compensation equation', () => {
     expect(reimbursementTerm.querySelector('.budget-equation-inline-label')?.textContent).toBe('Reimb');
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit reimbursement' }));
-    const reimbursementInput = screen.getByLabelText('Reimbursement') as HTMLInputElement;
+    const reimbursementInput = screen.getByLabelText<HTMLInputElement>('Reimbursement');
     expect(reimbursementInput.value).toBe('0.00');
     expect(reimbursementInput.getAttribute('inputmode')).toBeNull();
     expect(reimbursementInput.getAttribute('enterkeyhint')).toBe('done');
@@ -265,7 +265,7 @@ describe('BudgetHeader compensation equation', () => {
     expect(snapshots[snapshots.length - 1]?.reimbursement).toBe(200);
 
     fireEvent.click(within(equation).getByRole('button', { name: 'Edit reimbursement' }));
-    const reimbursementInputAgain = screen.getByLabelText('Reimbursement') as HTMLInputElement;
+    const reimbursementInputAgain = screen.getByLabelText<HTMLInputElement>('Reimbursement');
     expect(reimbursementInputAgain.value).toBe('200.00');
     fireEvent.input(reimbursementInputAgain, { target: { value: '0' } });
     fireEvent.blur(reimbursementInputAgain);
@@ -404,7 +404,7 @@ describe('BudgetHeader compensation equation', () => {
     expect(editBudgetDate.textContent).toContain('March 15th, 2026 Budget');
 
     fireEvent.click(editBudgetDate);
-    const dateInput = screen.getByLabelText('Budget date') as HTMLInputElement;
+    const dateInput = screen.getByLabelText<HTMLInputElement>('Budget date');
     expect(dateInput.value).toBe('2026-03-15');
 
     fireEvent.input(dateInput, { target: { value: '2026-03-22' } });
@@ -417,7 +417,7 @@ describe('BudgetHeader compensation equation', () => {
     render(<BudgetHeaderHarness />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit budget date' }));
 
-    const dateInput = screen.getByLabelText('Budget date') as HTMLInputElement;
+    const dateInput = screen.getByLabelText<HTMLInputElement>('Budget date');
     fireEvent.input(dateInput, { target: { value: '' } });
     fireEvent.blur(dateInput);
 

@@ -145,8 +145,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 function asArray(value: unknown): unknown[] | null {
-  if (!Array.isArray(value)) return null;
-  return value;
+  return Array.isArray(value) ? (value as unknown[]) : null;
 }
 
 function parseOptionalPositiveNumber(value: unknown): number | undefined {
@@ -185,7 +184,7 @@ function parseOptionalIsoDate(value: unknown): string | undefined {
 }
 
 function hasRecordEntries(value: Record<string, unknown> | undefined): boolean {
-  return Boolean(value) && Object.keys(value).length > 0;
+  return value !== undefined && Object.keys(value).length > 0;
 }
 
 function hasCompensationPassthroughEntries(

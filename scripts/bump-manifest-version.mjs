@@ -83,6 +83,34 @@ export function updateManifestVersion(manifestPath, explicitVersion = null) {
   return nextVersion;
 }
 
+/** Puts the manifest version in `package.json`, the lock file and `versions.json`, so they cannot disagree. */
+export function syncVersionFiles(manifestPath) {
+  const directory = path.dirname(manifestPath);
+  const { version, minAppVersion } = readJson(manifestPath);
+
+  const update = (fileName, change) => {
+    const filePath = path.join(directory, fileName);
+    if (!fs.existsSync(filePath)) return;
+    const data = readJson(filePath);
+    change(data);
+    fs.writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  };
+
+  update('package.json', (data) => { data.version = version; });
+  update('package-lock.json', (data) => {
+    data.version = version;
+    if (data.packages?.['']) data.packages[''].version = version;
+  });
+  // Obsidian needs a new line only when the plugin needs a newer app.
+  update('versions.json', (data) => {
+    if (minAppVersion && Object.values(data).at(-1) !== minAppVersion) data[version] = minAppVersion;
+  });
+}
+
+function readJson(filePath) {
+  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+}
+
 function printHelp() {
   console.log(`Usage: node scripts/bump-manifest-version.mjs [options]
 
@@ -102,6 +130,7 @@ export function main(argv = process.argv.slice(2), cwd = process.cwd()) {
 
   const manifestPath = path.resolve(cwd, args.manifestPath);
   const nextVersion = updateManifestVersion(manifestPath, args.setVersion);
+  syncVersionFiles(manifestPath);
   console.log(`✅ Manifest version updated: ${nextVersion}`);
   return nextVersion;
 }

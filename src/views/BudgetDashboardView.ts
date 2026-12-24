@@ -11,6 +11,8 @@ export interface BudgetDashboardRenderContext {
   container: HTMLElement;
   file: TFile;
   isCurrent: () => boolean;
+  /** Goes up by one each time a command or a link asks for the add card. */
+  addItemRequest: number;
 }
 
 export interface BudgetDashboardViewOptions {
@@ -29,12 +31,20 @@ export interface BudgetDashboardViewOptions {
 export class BudgetDashboardView extends FileView {
   private renderTargetEl: HTMLElement | null = null;
   private renderVersion = 0;
+  private addItemRequest = 0;
 
   constructor(leaf: WorkspaceLeaf, private readonly options: BudgetDashboardViewOptions) {
     super(leaf);
     this.scope = new Scope(this.app.scope);
     this.scope.register(['Mod'], 'z', () => this.handleHistoryKey(this.options.onUndo));
     this.scope.register(['Mod', 'Shift'], 'z', () => this.handleHistoryKey(this.options.onRedo));
+    // The last one added is the first in the header.
+    this.addAction('calendar-plus', 'Next month budget', () => {
+      if (this.file && this.options.canCreateNextMonth(this.file)) void this.options.onCreateNextMonth(this.file);
+    });
+    this.addAction('file-text', 'Open source note', () => {
+      if (this.file) void this.options.onOpenSourceNote(this.file);
+    });
   }
 
   getViewType(): string {
@@ -56,9 +66,12 @@ export class BudgetDashboardView extends FileView {
     this.contentEl.replaceChildren();
     this.contentEl.classList.add('budgetbase-dashboard-content');
 
-    this.renderTargetEl = document.createElement('div');
-    this.renderTargetEl.className = 'budgetbase-dashboard-root';
-    this.contentEl.appendChild(this.renderTargetEl);
+    this.renderTargetEl = this.contentEl.createDiv({ cls: 'budgetbase-dashboard-root' });
+    // The components listen to the window they were made in, so a tab that moves to another window needs new ones.
+    this.register(this.contentEl.onWindowMigrated(() => {
+      this.clearRenderedContent();
+      void this.refreshCurrentFile();
+    }));
 
     if (this.file) {
       await this.renderForFile(this.file);
@@ -77,12 +90,19 @@ export class BudgetDashboardView extends FileView {
     await this.renderForFile(file);
   }
 
-  override onPaneMenu(menu: Menu, source: 'more-options' | 'tab-header' | string): void {
+  override onPaneMenu(menu: Menu, source: string): void {
     super.onPaneMenu(menu, source);
     addBudgetDashboardPaneMenuItems(menu, this.file, this.options);
   }
 
+  /** Opens the add card, also when this view is still loading. */
+  async requestAddItem(): Promise<void> {
+    this.addItemRequest += 1;
+    await this.refreshCurrentFile();
+  }
+
   async onUnloadFile(_file: TFile): Promise<void> {
+    this.addItemRequest = 0;
     this.clearRenderedContent();
   }
 
@@ -112,6 +132,7 @@ export class BudgetDashboardView extends FileView {
     await this.options.onRender({
       container: this.renderTargetEl,
       file,
+      addItemRequest: this.addItemRequest,
       isCurrent: () => this.isRenderCycleCurrent(version, file.path)
     });
   }

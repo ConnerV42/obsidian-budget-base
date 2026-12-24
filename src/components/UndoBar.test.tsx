@@ -49,7 +49,7 @@ describe('UndoBar', () => {
     show(EMPTY_UNDO_STATE);
     expect(button('Undo')).toBeNull();
     show(undoOf(1));
-    act(() => { vi.advanceTimersByTime(8000); });
+    void act(() => { vi.advanceTimersByTime(8000); });
     expect(button('Undo')).toBeNull();
   });
 

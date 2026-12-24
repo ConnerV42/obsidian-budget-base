@@ -32,6 +32,8 @@ export type PersistedBudgetConflictsByPath = Record<string, BudgetWriteConflict>
 interface FileSyncState {
   queue: LatestWriteQueue<BudgetData>;
   flushInProgress: boolean;
+  /** Ends when the writes that run now are done. */
+  flushDone: Promise<void>;
   baseContent: string;
   conflict: BudgetWriteConflict | null;
   history: BudgetUndoHistory;
@@ -40,8 +42,13 @@ interface FileSyncState {
 }
 
 interface BudgetPersistenceOptions {
+  /** Must read the file itself, not a cached copy. */
   readFile: (file: TFile) => Promise<string>;
-  writeFile: (file: TFile, content: string) => Promise<void>;
+  /**
+   * Reads the file, passes the text to `change`, and writes what it returns, with nothing in between.
+   * When `change` throws, the file stays as it is.
+   */
+  changeFile: (file: TFile, change: (current: string) => string) => Promise<unknown>;
   getFileByPath: (filePath: string) => Promise<TFile | null> | TFile | null;
   parseBudget: (content: string) => BudgetData | null;
   serializeBudget: (data: BudgetData) => string;
@@ -49,6 +56,14 @@ interface BudgetPersistenceOptions {
   initialPersistedConflictsByPath?: PersistedBudgetConflictsByPath;
   onPersistedConflictsChange?: (conflictsByPath: PersistedBudgetConflictsByPath) => void;
   onConflict?: (file: TFile, conflict: BudgetWriteConflict) => void;
+  onWriteError?: (file: TFile, error: unknown) => void;
+}
+
+/** Thrown inside `changeFile`, so a note that something else changed is not written. */
+class ExternalChangeError extends Error {
+  constructor(readonly content: string) {
+    super('Budget write aborted due to external file change');
+  }
 }
 
 export function shouldAbortWriteForExternalChange(
@@ -125,6 +140,39 @@ export class BudgetPersistenceService {
 
     this.emitSnapshotChange(file.path);
     void this.flushBudgetFileWrites(file, state);
+  }
+
+  /** Waits for the writes that run now. False when the last change is not in the note. */
+  async waitForSave(filePath: string): Promise<boolean> {
+    const state = this.fileSyncStates.get(filePath);
+    if (!state) return true;
+    await state.flushDone;
+    return !state.conflict && !state.queue.hasPendingWork;
+  }
+
+  /** A note keeps its undo steps and its open conflict when it, or a folder above it, gets a new name. */
+  handleRename(oldPath: string, newPath: string) {
+    const getMovedPath = (filePath: string): string | null => {
+      if (filePath === oldPath) return newPath;
+      return filePath.startsWith(`${oldPath}/`) ? newPath + filePath.slice(oldPath.length) : null;
+    };
+
+    for (const [filePath, state] of [...this.fileSyncStates]) {
+      const movedPath = getMovedPath(filePath);
+      if (movedPath === null) continue;
+      this.fileSyncStates.delete(filePath);
+      this.fileSyncStates.set(movedPath, state);
+    }
+
+    let conflictMoved = false;
+    for (const [filePath, conflict] of Object.entries(this.persistedConflictsByPath)) {
+      const movedPath = getMovedPath(filePath);
+      if (movedPath === null) continue;
+      delete this.persistedConflictsByPath[filePath];
+      this.persistedConflictsByPath[movedPath] = conflict;
+      conflictMoved = true;
+    }
+    if (conflictMoved) this.emitPersistedConflictsChange();
   }
 
   /** What can be undone and redone now. Empty while a conflict is open. */
@@ -236,6 +284,7 @@ export class BudgetPersistenceService {
     const state: FileSyncState = {
       queue: new LatestWriteQueue(initialData),
       flushInProgress: false,
+      flushDone: Promise.resolve(),
       baseContent: sourceContent,
       conflict: null,
       history: new BudgetUndoHistory(),
@@ -284,37 +333,45 @@ export class BudgetPersistenceService {
     }
   }
 
-  private async flushBudgetFileWrites(file: TFile, state: FileSyncState) {
-    if (state.flushInProgress || state.conflict) return;
+  private flushBudgetFileWrites(file: TFile, state: FileSyncState): Promise<void> {
+    if (!state.flushInProgress && !state.conflict) {
+      state.flushDone = this.writePendingChanges(file, state);
+    }
+    return state.flushDone;
+  }
 
+  private async writePendingChanges(file: TFile, state: FileSyncState): Promise<void> {
     state.flushInProgress = true;
-    const success = await state.queue.flush(
-      async (snapshot) => {
-        const nextSerialized = this.options.serializeBudget(snapshot);
-        const currentContent = await this.options.readFile(file);
-
-        if (shouldAbortWriteForExternalChange(state.baseContent, currentContent, nextSerialized)) {
-          this.latchConflict(file.path, file, state, currentContent, nextSerialized, state.baseContent);
-          throw new Error('Budget write aborted due to external file change');
-        }
-
-        await this.options.writeFile(file, nextSerialized);
-        state.baseContent = nextSerialized;
-        state.conflict = null;
-      },
-      () => {
-        this.emitSnapshotChange(file.path);
-      }
-    );
-
-    if (!success && !state.conflict) {
-      console.error('Failed to write budget file:', file.path);
+    let success = true;
+    while (success && state.queue.hasPendingWork && !state.conflict) {
+      success = await state.queue.flush(
+        (snapshot) => this.writeSnapshot(file, state, snapshot),
+        () => this.emitSnapshotChange(file.path)
+      );
     }
-
     state.flushInProgress = false;
-    if (state.queue.hasPendingWork && !state.conflict) {
-      void this.flushBudgetFileWrites(file, state);
+  }
+
+  private async writeSnapshot(file: TFile, state: FileSyncState, snapshot: BudgetData): Promise<void> {
+    const nextSerialized = this.options.serializeBudget(snapshot);
+    try {
+      await this.options.changeFile(file, (current) => {
+        if (shouldAbortWriteForExternalChange(state.baseContent, current, nextSerialized)) {
+          throw new ExternalChangeError(current);
+        }
+        return nextSerialized;
+      });
+    } catch (error) {
+      if (error instanceof ExternalChangeError) {
+        this.latchConflict(file.path, file, state, error.content, nextSerialized, state.baseContent);
+      } else {
+        // The change stays in memory and goes out with the next one.
+        console.error('Failed to write budget file:', error);
+        this.options.onWriteError?.(file, error);
+      }
+      throw error;
     }
+    state.baseContent = nextSerialized;
   }
 
   private getOrHydrateConflictState(filePath: string): FileSyncState | null {
@@ -337,6 +394,7 @@ export class BudgetPersistenceService {
     const hydrated: FileSyncState = {
       queue: new LatestWriteQueue(parsedPending),
       flushInProgress: false,
+      flushDone: Promise.resolve(),
       baseContent: persisted.baseContentAtConflict,
       conflict: cloneConflict(persisted),
       history: new BudgetUndoHistory(),
@@ -439,20 +497,18 @@ export class BudgetPersistenceService {
       return;
     }
 
-    const currentContent = await this.options.readFile(file);
-    if (currentContent !== state.conflict.remoteContentAtConflict) {
-      this.latchConflict(
-        filePath,
-        file,
-        state,
-        currentContent,
-        localSerialized,
-        state.baseContent
-      );
+    const expectedContent = state.conflict.remoteContentAtConflict;
+    try {
+      await this.options.changeFile(file, (current) => {
+        if (current !== expectedContent) throw new ExternalChangeError(current);
+        return localSerialized;
+      });
+    } catch (error) {
+      if (!(error instanceof ExternalChangeError)) throw error;
+      this.latchConflict(filePath, file, state, error.content, localSerialized, state.baseContent);
       return;
     }
 
-    await this.options.writeFile(file, localSerialized);
     const parsedLocal = this.options.parseBudget(localSerialized);
     if (parsedLocal && parsedLocal.type === 'budget') {
       state.queue = new LatestWriteQueue(parsedLocal);

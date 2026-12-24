@@ -1,4 +1,5 @@
 import { h } from 'preact';
+import type { CSSProperties, TargetedKeyboardEvent, TargetedPointerEvent, TargetedTouchEvent } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
   BudgetData,
@@ -40,6 +41,10 @@ interface BudgetViewProps {
   undoState?: UndoState;
   onUndo?: (stepId: number) => void;
   onRedo?: (stepId: number) => void;
+  /** The window that shows this view. It can be a pop-out window. */
+  hostWindow?: Window;
+  /** Goes up by one when a command or a link asks for the add card. */
+  addItemRequest?: number;
 }
 
 type MobilePanel = 'list' | 'chart';
@@ -198,14 +203,16 @@ export function BudgetView({
   onResolveConflict,
   undoState = EMPTY_UNDO_STATE,
   onUndo,
-  onRedo
+  onRedo,
+  hostWindow = window,
+  addItemRequest = 0
 }: BudgetViewProps) {
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('list');
   const [isMobileLayout, setIsMobileLayout] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    if (typeof hostWindow.matchMedia !== 'function') {
       return false;
     }
-    return window.matchMedia(MOBILE_LAYOUT_QUERY).matches;
+    return hostWindow.matchMedia(MOBILE_LAYOUT_QUERY).matches;
   });
   // Held here because the phone layout unmounts the chart while the list shows.
   const [chartGroupBy, setChartGroupBy] = useState<ChartGroupBy>('tag');
@@ -318,7 +325,7 @@ export function BudgetView({
     onMobileUiScaleChange(normalized);
   };
 
-  const handleTouchStart = (event: h.JSX.TargetedTouchEvent<HTMLDivElement>) => {
+  const handleTouchStart = (event: TargetedTouchEvent<HTMLDivElement>) => {
     if (!isMobileLayout) return;
 
     const distance = getPinchDistance(event.touches);
@@ -331,7 +338,7 @@ export function BudgetView({
     };
   };
 
-  const handleTouchMove = (event: h.JSX.TargetedTouchEvent<HTMLDivElement>) => {
+  const handleTouchMove = (event: TargetedTouchEvent<HTMLDivElement>) => {
     if (!isMobileLayout || !pinchStateRef.current.active) return;
 
     const distance = getPinchDistance(event.touches);
@@ -350,7 +357,7 @@ export function BudgetView({
     if (Math.abs(nextScale - mobileScale) >= PINCH_STEP) setMobileScale(nextScale);
   };
 
-  const handleTouchEnd = (event: h.JSX.TargetedTouchEvent<HTMLDivElement>) => {
+  const handleTouchEnd = (event: TargetedTouchEvent<HTMLDivElement>) => {
     if (event.touches.length >= 2) return;
     commitMobileScale();
   };
@@ -360,22 +367,22 @@ export function BudgetView({
   };
 
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    if (typeof hostWindow.matchMedia !== 'function') {
       return;
     }
 
-    const mediaQuery = window.matchMedia(MOBILE_LAYOUT_QUERY);
+    const mediaQuery = hostWindow.matchMedia(MOBILE_LAYOUT_QUERY);
     const syncLayoutMode = () => setIsMobileLayout(mediaQuery.matches);
     syncLayoutMode();
-
-    if (typeof mediaQuery.addEventListener === 'function') {
-      mediaQuery.addEventListener('change', syncLayoutMode);
-      return () => mediaQuery.removeEventListener('change', syncLayoutMode);
-    }
-
-    mediaQuery.addListener(syncLayoutMode);
-    return () => mediaQuery.removeListener(syncLayoutMode);
+    mediaQuery.addEventListener('change', syncLayoutMode);
+    return () => mediaQuery.removeEventListener('change', syncLayoutMode);
   }, []);
+
+  // The add card is in the list, which the phone layout hides while the chart shows.
+  const openedAddRequestRef = useRef(0);
+  useEffect(() => {
+    if (addItemRequest > 0) setMobilePanel('list');
+  }, [addItemRequest]);
 
   useEffect(() => {
     setSplitRatio(clampSplitRatio(data.layout?.splitRatio));
@@ -413,16 +420,17 @@ export function BudgetView({
       persistSplitRatio(nextRatio);
     };
 
-    document.body.classList.add('budget-resizing-splitter');
-    document.addEventListener('pointermove', handlePointerMove);
-    document.addEventListener('pointerup', handlePointerEnd);
-    document.addEventListener('pointercancel', handlePointerEnd);
+    const doc = hostWindow.document;
+    doc.body.classList.add('budget-resizing-splitter');
+    doc.addEventListener('pointermove', handlePointerMove);
+    doc.addEventListener('pointerup', handlePointerEnd);
+    doc.addEventListener('pointercancel', handlePointerEnd);
 
     return () => {
-      document.body.classList.remove('budget-resizing-splitter');
-      document.removeEventListener('pointermove', handlePointerMove);
-      document.removeEventListener('pointerup', handlePointerEnd);
-      document.removeEventListener('pointercancel', handlePointerEnd);
+      doc.body.classList.remove('budget-resizing-splitter');
+      doc.removeEventListener('pointermove', handlePointerMove);
+      doc.removeEventListener('pointerup', handlePointerEnd);
+      doc.removeEventListener('pointercancel', handlePointerEnd);
     };
   }, [isDraggingSplitter, data]);
 
@@ -438,8 +446,8 @@ export function BudgetView({
     syncWidth();
 
     if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', syncWidth);
-      return () => window.removeEventListener('resize', syncWidth);
+      hostWindow.addEventListener('resize', syncWidth);
+      return () => hostWindow.removeEventListener('resize', syncWidth);
     }
 
     const observer = new ResizeObserver(() => syncWidth());
@@ -643,7 +651,7 @@ export function BudgetView({
     });
   };
 
-  const handleSplitterPointerDown = (event: h.JSX.TargetedPointerEvent<HTMLDivElement>) => {
+  const handleSplitterPointerDown = (event: TargetedPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
     setIsDraggingSplitter(true);
@@ -667,7 +675,7 @@ export function BudgetView({
     }
   };
 
-  const handleSplitterKeyDown = (event: h.JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
+  const handleSplitterKeyDown = (event: TargetedKeyboardEvent<HTMLDivElement>) => {
     let delta = 0;
     const step = event.shiftKey ? SPLITTER_STEP_LARGE : SPLITTER_STEP;
 
@@ -692,7 +700,7 @@ export function BudgetView({
     ? { flexBasis: `${splitRatio * 100}%` }
     : undefined;
   const mobileScaleStyle = isMobileLayout
-    ? ({ '--budget-mobile-scale': String(mobileScale) } as h.JSX.CSSProperties)
+    ? ({ '--budget-mobile-scale': String(mobileScale) } as CSSProperties)
     : undefined;
   const conflictDetectedAt = conflictState
     ? new Date(conflictState.detectedAt).toLocaleString()
@@ -775,7 +783,7 @@ export function BudgetView({
             type="button"
             className={`budget-chart-toggle ${mobilePanel === 'chart' ? 'chart-open' : ''}`}
             aria-label={mobilePanel === 'list' ? 'Show chart' : 'Show list'}
-            style={{ '--budget-chart-toggle-progress': `${chartToggleProgress}%` } as h.JSX.CSSProperties}
+            style={{ '--budget-chart-toggle-progress': `${chartToggleProgress}%` }}
             onClick={handleMobilePanelToggle}
           >
             <span className="budget-chart-toggle-ring" aria-hidden="true">
@@ -804,6 +812,8 @@ export function BudgetView({
               onSortItems={handleSortItems}
               restoreCount={undoState.restoreCount}
               addUndoNotice={lastChangeIsAddRef.current ? undoNotice : null}
+              addItemRequest={addItemRequest}
+              openedAddRequestRef={openedAddRequestRef}
             />
           </div>
         )}

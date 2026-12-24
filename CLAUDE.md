@@ -13,11 +13,14 @@ The plugin renders the note as a Preact dashboard and writes edits back to the s
 
 ## Architecture
 
-Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `BudgetView` → `onUpdate(updater)` → `BudgetPersistenceService` (per-file `LatestWriteQueue`) → `serializeBudgetMarkdown` → `app.vault.modify`. A vault `modify` event re-renders open dashboards for that file.
+Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `BudgetView` → `onUpdate(updater)` → `BudgetPersistenceService` (per-file `LatestWriteQueue`) → `serializeBudgetMarkdown` → `app.vault.process`. A vault `modify` event re-renders open dashboards for that file.
 
 | File | Role |
 |---|---|
-| `src/main.ts` | Entry. Registers view `budgetbase-dashboard`, commands, ribbon, `file-open` handler (budget notes open as dashboard), next-month clone, item sort. `onunload` detaches all dashboard leaves. |
+| `src/main.ts` | Entry. Registers the view `budgetbase-dashboard`, the tab router, commands, CLI commands, the `obsidian://budgetbase` link, menu and header buttons, next-month clone, item sort. |
+| `src/services/budgetLeafRouter.ts` | Wraps `WorkspaceLeaf.setViewState`, so a budget note opens in the dashboard before an editor is made. Knows which tabs show the Markdown on purpose. |
+| `src/deviceStorage.ts` | What belongs to one device: mobile zoom and open conflicts, in `app.saveLocalStorage`. |
+| `src/cli.ts` | Pure logic of `obsidian budgetbase:show`, `:add` and `:set`. |
 | `src/parser.ts` | Types, frontmatter and body parse, serialize, unknown-key passthrough, compensation migration. |
 | `src/compensation.ts` | Normalize and compute compensation in integer cents. |
 | `src/bills.ts` | Bills inside an item: monthly math in cents, normalize, add/update/remove, text forms of `Every` and `Due`, section labels. |
@@ -25,8 +28,8 @@ Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `
 | `src/writeQueue.ts` | `LatestWriteQueue`: coalesces updates, writes only the latest snapshot. |
 | `src/services/budgetPersistence.ts` | Per-file sync state, external-change detection, conflict latch and resolution. |
 | `src/undo.ts`, `src/components/UndoBar.tsx` | Undo steps and their labels (`describeBudgetChange`); the bar that names the last change and offers Undo or Redo. |
-| `src/services/budgetFileService.ts`, `dashboardLeafRouting.ts` | Find/create budget notes, new-budget template, next-month path; leaf reuse and the "open source note" bypass. |
-| `src/views/BudgetDashboardView.ts`, `budgetDashboardPaneMenu.ts` | `FileView` host rendering into `.budgetbase-dashboard-root`; pane menu (`...`): sort, open source note, next month. |
+| `src/services/budgetFileService.ts` | Find budget notes (by month from the metadata cache), create them, new-budget template, next-month path. |
+| `src/views/BudgetDashboardView.ts`, `budgetDashboardPaneMenu.ts` | `FileView` host rendering into `.budgetbase-dashboard-root`; pane menu (`...`): sort, open source note, next month; header buttons for the source note and next month. |
 | `src/components/BudgetView.tsx` | Root UI: header, item list, chart, splitter, mobile list/chart toggle, pinch scale, conflict banner. |
 | `src/components/BudgetHeader.tsx` | Date title and the compensation equation with inline edit slots. |
 | `src/currency.ts` | Dollar formats, made once. Do not create an `Intl.NumberFormat` during a render. |
@@ -37,7 +40,7 @@ Data flow: note Markdown → `parseBudgetMarkdown` → `BudgetData` → Preact `
 | `src/components/ItemList.tsx`, `AllocationPieChart.tsx` | Items (column header sort, inline edit, account suggestions, selection, keys, delete) and the donut chart. |
 | `src/matchRowIds.ts`, `src/components/rowIds.ts` | Match the rows of two versions of a list; give each row an id that stays with it when the note is read again, moved, or edited. |
 | `src/components/useRowDrag.ts`, `useRowMotion.ts` | Press, hold, and drag for mouse and touch; the glide of rows to their new places. |
-| `src/settings.ts`, `src/mobileUiScale.ts`, `styles.css` | Settings tab; mobile scale clamp (0.5–1.35); all styles (mobile rules in `@media (max-width: 768px), (pointer: coarse)`). |
+| `src/settings.ts`, `src/settingsModel.ts`, `src/mobileUiScale.ts`, `styles.css` | Settings tab (declarative, Obsidian 1.13+); shared settings and their checks; mobile scale clamp (0.5–1.35); all styles (mobile rules in `@media (max-width: 768px), (pointer: coarse)`). |
 
 ### Note format (v3, synthetic)
 
@@ -95,7 +98,10 @@ compensation:
 ### Writes, conflicts, mobile
 
 - `updateBudgetFile` applies the updater to the queue, re-renders, then flushes. Each flush serializes the latest snapshot and re-reads the file. If disk content differs from both the last base and the new output, the write aborts and a conflict latches.
-- A conflict pauses writes, keeps local edits, and persists in plugin data (`conflictsByFilePath`) across reloads. Banner actions: Use Remote, Retry Local (writes only if disk still equals the conflict checkpoint), Open Diff.
+- The check and the write are one step (`vault.process`). `readFile` must read the file, not the cache: with `cachedRead` an outside edit in the last few milliseconds was lost with no warning.
+- A failed write keeps the change in memory, shows a notice, and goes out with the next change. It does not retry by itself.
+- State is kept by path. `handleRename` moves undo steps and conflicts when a note or its folder gets a new name.
+- A conflict pauses writes, keeps local edits, and persists across reloads in the storage of this device. Banner actions: Use Remote, Retry Local (writes only if disk still equals the conflict checkpoint), Open Diff.
 - Undo lives in `BudgetPersistenceService`, so every write through `updateBudgetFile` is one step, whatever caused it. A step keeps the whole earlier `BudgetData`; undo is a normal write with the same conflict check. The steps last until the plugin unloads and are not saved.
 - Undo steps apply only while the note is exactly what the plugin last wrote (`historyContent`). An outside change drops them. A pane width change is written but is not a step, and undo keeps the current width.
 - A row moved by hand (drag or Alt+arrow) is written but is not a step either: the caller passes `movedRowTo`. `followMove` makes the same move in the kept steps, so undo of an earlier change leaves the row in place. It stops at a sort, because undo of a sort brings the whole old order back. A sort is a step.
@@ -103,7 +109,7 @@ compensation:
 - For an item added in the add card, the card's title line shows the undo notice in place of the bar, because the bar would cover the card. `useUndoNotice` holds the one notice for both places.
 - `describeBudgetChange` finds changed rows by object identity. An update must return unchanged items as the same objects.
 - Change detection is a string compare, so serialization must be byte-deterministic.
-- Mobile layout = `matchMedia('(max-width: 768px), (pointer: coarse)')`. The date row holds the amount left and the chart button, and stays at the top while the view scrolls (`.budget-header` is `display: contents` there). The equation is the same at every width and scrolls sideways. Pinch sets `mobileUiScale`, which lives in plugin settings, not in the note. A new scale lays out the whole page again, so the page follows the fingers in steps of `PINCH_STEP` and takes the exact scale at the end.
+- Mobile layout = `matchMedia('(max-width: 768px), (pointer: coarse)')`. The date row holds the amount left and the chart button, and stays at the top while the view scrolls (`.budget-header` is `display: contents` there). The equation is the same at every width and scrolls sideways. Pinch sets `mobileUiScale`, which lives in the storage of the device, not in the note and not in `data.json`. A new scale lays out the whole page again, so the page follows the fingers in steps of `PINCH_STEP` and takes the exact scale at the end.
 - The item list keeps the `Item | Account | Amount` columns and header at every width; there is no stacked layout. `.budget-item-list` is a size container (`budget-items`). At 520px or less the columns tighten and the bill table hides `Due`. At 440px or less the tag is a color dot before the name, and the drag handle takes the place of the dot in the selected row, which also shows the tag chip. Wider lists always show the chip after the name.
 - Row state classes are on `.budget-item-group`: `row-pressed`, `row-focused` (selected), `dragging`. `--budget-row-color` is the tag color. A row is 47px high on desktop, and nothing in it moves on hover or selection: the place of the delete button is always free. In the mobile layout the selected row grows to at least 46px and the delete button slides in.
 - Keep row state (selected, open bills, just added) by row id, never by index. After each save the plugin reads the note again and every item is a new object, so `matchRowIds` matches by object, then by content, then by place.
@@ -112,8 +118,21 @@ compensation:
 - Delete is one click with no confirm step, because of undo. An open edit is bound to an index: call `finishEdit` before any change of the order.
 - Keys while the rows have the focus: Up and Down select, Alt+Up and Alt+Down move the row, Delete or Backspace deletes it, Enter edits the name, Escape clears the selection.
 - The add card stays open after each item and keeps the tag and account for the next one. No tag chosen writes `Item`; `No account` writes no account. Its tag and account buttons are the ones in use in this note, most used first, and do not move while the card is open. On a touch screen, choosing one closes the keyboard, and adding does not open it again.
+- The bottom space on a phone is Obsidian's `--view-bottom-spacing`, which follows its floating bar and the vertical bar of the iPhone Duo. It is a length only with the body classes `is-phone is-floating-nav` or `is-phone auto-full-screen`; elsewhere it is a bare `0`, which breaks `calc()`.
+- The dashboard can be in a pop-out window. Use `hostWindow`, `ownerDocument`, and `blurInside`, never the global `document` or `instanceof HTMLElement`. A tab that moves to another window is rendered again.
 - Obsidian marks an open foldable or a tablet `is-tablet` and pads its buttons with `.is-tablet button:not(.clickable-icon)` (specificity 0,2,1). A new button needs a stronger selector. Test with the body classes `is-mobile is-tablet is-ios` and `is-mobile is-phone is-ios`.
 - The phone gets the plugin through Obsidian Sync of the vault plugin folder. The CLI cannot reach the phone.
+
+### Opening, commands, storage
+
+- Obsidian has no official way to give one kind of note its own view, so `BudgetLeafRouter` wraps `setViewState` (the Kanban plugin does the same). Budget means `type: budget` in the metadata cache. A `file-open` handler is the fallback for a note that is not indexed yet; it replaces the view after the tab is done opening.
+- A tab shows the Markdown only when the user asked for it, or when Back or the last session brings it back (`popstate`, or the layout is not ready). It forgets that when the tab opens another note.
+- Do not call `detachLeavesOfType` in `onunload`: dashboards stay open over an update.
+- `data.json` is shared by Sync and holds only `settings`. Never put state of one device in it. Its old `mobileUiScale` stays there on purpose, for a device that updates later.
+- Dashboard commands use `checkCallback` and show only for an active dashboard. No default hotkeys.
+- In a link, the key `action` is the name of the link itself. Use other keys (`month`, `add`).
+- CLI commands run on desktop only, go through `updateBudgetFile`, answer with JSON, or with a line that starts with `Error:`.
+- `minAppVersion` is the lowest version that has every API in use. `npm run lint` checks it.
 
 ## Compensation model (v3, current)
 
@@ -149,16 +168,19 @@ takeHome = gross − ret − benefits − tax + reimbursement
 ```bash
 npm install
 npm test          # vitest run (node env; header tests opt into jsdom)
+npm run lint      # Obsidian's own plugin rules; must be clean, with no inline disables
+npm run typecheck # tsc
 npm run build     # production, minified main.js
 npm run dev       # watch build with inline sourcemaps (also writes main.js)
 ```
 
+- `make ship` is the normal way to deploy: tests, lint and types together, build, copy to the vault, check the copy, reload the plugin, look for its errors, wait for Obsidian Sync. `ARGS=--bump` raises the version first, `ARGS=--dry-run` only prints the steps. It never touches notes.
 - `main.js` is committed. After any `src/` change, run `npm run build` before you commit.
 - Vault path order (Makefile and `scripts/verify-plugin-copy.mjs`): `VAULT` env → `.vault-path` → a built-in default path.
 - `make deploy`: build, then copy `main.js`, `manifest.json`, `styles.css` to `<vault>/.obsidian/plugins/budgetbase/`; prints version and `main.js` sha256. It writes plugin files in the vault, never notes.
 - `make verify-deploy`: `main.js`/`styles.css` sha256 and manifest version must match; exits 1 on mismatch.
 - `make diagnose-mobile-stale`: read-only; prints deployed version and hash, and greps for the `Edit gross pay` marker.
-- Mobile-ready release: `make release-mobile-ready` (same as `npm run deploy:mobile-ready`) bumps the manifest patch version (`node scripts/bump-manifest-version.mjs --set x.y.z` for an exact one), deploys, and verifies.
+- Mobile-ready release: `make release-mobile-ready` (same as `npm run deploy:mobile-ready`) bumps the patch version in every version file (`node scripts/bump-manifest-version.mjs --set x.y.z` for an exact one), deploys, and verifies.
   Then let Obsidian Sync finish on desktop, open the phone, and wait for sync. If the UI is stale, disable and enable the plugin on the phone, or force-quit the app.
 
 ## Obsidian CLI dev loop
@@ -170,7 +192,7 @@ The `obsidian` CLI (v1.13.x) talks to the running desktop app over a local socke
 - Prefer `vault info=path` over bare `vault`; bare `vault` has hung after printing. Run CLI calls sequentially.
 - Sandbox: a sandboxed call can print `The CLI is unable to find Obsidian` because it cannot reach `~/.obsidian-cli.sock`. That alone does not prove Obsidian is closed; retry the same command outside the sandbox.
 
-Loop, with `V=<vault name>`:
+`make ship` does steps 1 to 8. By hand, with `V=<vault name>`:
 
 1. `npm test`
 2. `npm run build`
@@ -178,12 +200,23 @@ Loop, with `V=<vault name>`:
 4. `make verify-deploy`
 5. `obsidian vault="$V" dev:debug on` — required before `dev:console` captures anything. Otherwise: `Error: Debugger not attached. Use "dev:debug on" to start capturing console messages.`
 6. `obsidian vault="$V" dev:errors clear` — a plugin reload does not clear old errors.
-7. `obsidian vault="$V" plugin:reload id=budgetbase` → `Reloaded: budgetbase`. This closes all dashboard tabs (`onunload` detaches them).
+7. `obsidian vault="$V" plugin:reload id=budgetbase` → `Reloaded: budgetbase`. Open dashboards stay open and are drawn again.
 8. `obsidian vault="$V" dev:errors`, then `obsidian vault="$V" dev:console level=error` (or `limit=50`).
 9. `obsidian vault="$V" open path=<budget-note.md>` — the file-open handler shows it as the dashboard.
 10. Inspect: `dev:dom selector=".budgetbase-dashboard-root" text` (also `total`, `inner`, `all`, `attr=`, `css=`); `dev:css selector=".budget-equation-line" prop=gap`;
     `dev:screenshot path="$TMPDIR/budgetbase.png"` (absolute path, 1920x1080 whole window; scratch dir only, never the vault or repo). `dev:mobile on` / `off` emulates the mobile layout on desktop.
 11. `obsidian vault="$V" dev:debug off`
+
+### Bench: a second Obsidian for tests
+
+`scripts/bench/` starts another Obsidian with its own profile, HOME, CLI socket and vault of made-up notes in `~/.cache/budgetbase-bench/`. It cannot reach the real vault. Test behavior there, never in the owner's vault.
+
+- `make bench-test` installs the build of this repo and runs all checks (about 45 s). `make bench-test ARGS="open save"` runs some. Run it before each deploy that changes behavior. `make bench-stop` ends it.
+- `node scripts/bench/bench.mjs` lists the rest: `start --app 1.15.1 --phone`, `install [dir]`, `cli <args>`, `shot <file.png>`, `eval <js>` (`b` holds the helpers of `page-helpers.mjs`).
+- One file in `scripts/bench/checks/` is one check. A new check must fail on a build that has the bug.
+- It needs Node 22 or newer, and an Obsidian version that the real app has downloaded.
+- The phone form is the desktop app with the phone body classes and a 466 x 678 screen. It cannot show what the iPhone itself does: keyboard, vibration, WebKit.
+- From 1.16, settings open in their own window, so `shot` does not show them on desktop. Use `--phone`.
 
 Read-only inspection (prefix each with `obsidian vault="$V"`):
 

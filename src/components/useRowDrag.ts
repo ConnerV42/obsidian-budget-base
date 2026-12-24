@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { blurInside } from './domFocus';
 
 /** A finger that rests this long on a row picks it up. Not below 200 ms: until then Obsidian can start a swipe. */
 const HOLD_MS = 220;
@@ -92,17 +93,24 @@ export function useRowDrag(options: RowDragOptions) {
 
   const actionRef = useRef<Press | Drag | null>(null);
   const detachRef = useRef<() => void>(() => {});
-  const timersRef = useRef<{ hold?: number; landing?: number; frame?: number }>({});
+  const timersRef = useRef<{ hold?: number; landing?: number; cancelFrame?: () => void }>({});
   const skipClickRef = useRef(false);
   const skipClickTimerRef = useRef<number | undefined>(undefined);
 
   const getScroller = () => optionsRef.current.getContainer()?.closest('.budgetbase-dashboard-content') ?? null;
 
+  // The frames come from the window that shows the rows. The main window has none while it is covered.
+  const requestScrollFrame = () => {
+    const win = optionsRef.current.getContainer()?.ownerDocument.defaultView ?? window;
+    const frame = win.requestAnimationFrame(scrollAtEdge);
+    timersRef.current.cancelFrame = () => win.cancelAnimationFrame(frame);
+  };
+
   const stopTimers = () => {
-    const { hold, landing, frame } = timersRef.current;
+    const { hold, landing, cancelFrame } = timersRef.current;
     window.clearTimeout(hold);
     window.clearTimeout(landing);
-    if (frame !== undefined) window.cancelAnimationFrame(frame);
+    cancelFrame?.();
     timersRef.current = {};
   };
 
@@ -117,14 +125,12 @@ export function useRowDrag(options: RowDragOptions) {
     if (!action || action.phase === 'pressed') return null;
 
     const { rows, getContainer } = optionsRef.current;
-    getContainer()?.classList.remove('is-dragging');
-    rows.forEach((row) => {
-      row.style.transition = 'none';
-      row.style.translate = '';
-    });
-    // Read the layout, so the rows do not glide back from where they were.
-    void getContainer()?.offsetHeight;
-    rows.forEach((row) => { row.style.transition = ''; });
+    const container = getContainer();
+    container?.classList.replace('is-dragging', 'is-released');
+    rows.forEach((row) => { row.style.translate = ''; });
+    // Read the layout without transitions, so the rows do not glide back from where they were.
+    void container?.offsetHeight;
+    container?.classList.remove('is-released');
     return action.phase === 'landing' ? action.id : null;
   };
 
@@ -180,7 +186,7 @@ export function useRowDrag(options: RowDragOptions) {
         moveTo(drag.lastY);
       }
     }
-    timersRef.current.frame = window.requestAnimationFrame(scrollAtEdge);
+    requestScrollFrame();
   };
 
   const pickUp = (id: number, y: number, isTouch: boolean) => {
@@ -191,8 +197,7 @@ export function useRowDrag(options: RowDragOptions) {
 
     stopTimers();
     // Saves an edit that is still open.
-    const active = container.ownerDocument.activeElement;
-    if (active instanceof HTMLElement && active !== container && container.contains(active)) active.blur();
+    blurInside(container);
 
     // Every position is read once. `offsetTop` is not affected by a row that still glides.
     const tops = ids.map((rowId) => rows.get(rowId)?.offsetTop ?? 0);
@@ -213,7 +218,7 @@ export function useRowDrag(options: RowDragOptions) {
     setDraggedId(id);
     // Obsidian turns this into a haptic tap on an iPhone.
     if (isTouch) navigator.vibrate?.(100);
-    timersRef.current.frame = window.requestAnimationFrame(scrollAtEdge);
+    requestScrollFrame();
   };
 
   const letGo = (isDrop: boolean) => {

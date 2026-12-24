@@ -1,4 +1,5 @@
 import { h } from 'preact';
+import type { TargetedKeyboardEvent } from 'preact';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CompensationComputation } from '../compensation';
@@ -259,11 +260,11 @@ export function BudgetHeader({
   };
 
   const handleCompensationInputKeyDown = (
-    event: h.JSX.TargetedKeyboardEvent<HTMLInputElement>
+    event: TargetedKeyboardEvent<HTMLInputElement>
   ) => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      (event.currentTarget as HTMLInputElement).blur();
+      event.currentTarget.blur();
       return;
     }
 
@@ -274,7 +275,7 @@ export function BudgetHeader({
   };
 
   const handleCompensationValueKeyDown = (
-    event: h.JSX.TargetedKeyboardEvent<HTMLSpanElement>,
+    event: TargetedKeyboardEvent<HTMLSpanElement>,
     field: EditableCompensationField
   ) => {
     if (event.key !== 'Enter' && event.key !== ' ') {
@@ -298,7 +299,7 @@ export function BudgetHeader({
     }
   };
 
-  const handleBudgetDateValueKeyDown = (event: h.JSX.TargetedKeyboardEvent<HTMLHeadingElement>) => {
+  const handleBudgetDateValueKeyDown = (event: TargetedKeyboardEvent<HTMLHeadingElement>) => {
     if (event.key !== 'Enter' && event.key !== ' ') {
       return;
     }
@@ -340,7 +341,7 @@ export function BudgetHeader({
             enterKeyHint="done"
             autoCapitalize="off"
             autoComplete="off"
-            spellCheck={false}
+            spellcheck={false}
             onInput={(e) => applyCompensationDraft((e.target as HTMLInputElement).value)}
             onBlur={commitCompensationEdit}
             onKeyDown={handleCompensationInputKeyDown}

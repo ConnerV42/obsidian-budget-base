@@ -1,5 +1,5 @@
 import type { TFile } from 'obsidian';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BudgetData } from '../parser';
 import { parseBudgetMarkdown, serializeBudgetMarkdown } from '../parser';
 import { BudgetPersistenceService, BudgetUpdateOptions } from './budgetPersistence';
@@ -24,9 +24,15 @@ const settle = () => new Promise((resolve) => { setTimeout(resolve, 0); });
 
 function setup() {
   let content = NOTE;
+  let writeError: Error | null = null;
+  let savedConflictPaths: string[] = [];
   const service = new BudgetPersistenceService({
     readFile: async () => content,
-    writeFile: async (_file, next) => { content = next; },
+    changeFile: async (_file, change) => {
+      if (writeError) throw writeError;
+      content = change(content);
+    },
+    onPersistedConflictsChange: (conflicts) => { savedConflictPaths = Object.keys(conflicts); },
     getFileByPath: () => file,
     parseBudget: parseBudgetMarkdown,
     serializeBudget: serializeBudgetMarkdown
@@ -45,6 +51,8 @@ function setup() {
     change,
     read: () => content,
     writeOutside: (next: string) => { content = next; },
+    failWrites: (error: Error | null) => { writeError = error; },
+    getSavedConflictPaths: () => savedConflictPaths,
     labels: () => {
       const { undo, redo } = service.getUndoState(file.path);
       return [undo?.label ?? null, redo?.label ?? null];
@@ -169,5 +177,45 @@ describe('undo in the persistence service', () => {
     expect(read()).toBe(outside);
     expect(service.getConflictState(file.path)).not.toBeNull();
     expect(labels()).toEqual([null, null]);
+  });
+
+  it('keeps undo steps when the note or its folder gets a new name', async () => {
+    const { service, change } = setup();
+    await change(deleteFirst);
+    service.handleRename(file.path, 'budget/march.md');
+    service.handleRename('budget', 'money');
+    expect(service.getUndoState(file.path).undo).toBeNull();
+    expect(service.getUndoState('money/march.md').undo?.label).toBe('Deleted Rent, $500');
+  });
+
+  it('keeps an open conflict, on screen and in storage, when the note gets a new name', async () => {
+    const { service, change, read, writeOutside, getSavedConflictPaths } = setup();
+    await change(deleteFirst);
+    writeOutside(read().replace('| 100 |', '| 150 |'));
+    service.undo(file);
+    await settle();
+    expect(getSavedConflictPaths()).toEqual([file.path]);
+
+    service.handleRename(file.path, 'march.md');
+    expect(service.getConflictState('march.md')?.filePath).toBe('march.md');
+    expect(service.getConflictState(file.path)).toBeNull();
+    expect(getSavedConflictPaths()).toEqual(['march.md']);
+  });
+
+  it('keeps a change that could not be written, and saves it with the next one', async () => {
+    const { service, change, read, failWrites } = setup();
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failWrites(new Error('disk full'));
+    await change(deleteFirst);
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(await service.waitForSave(file.path)).toBe(false);
+    expect(read()).toBe(NOTE);
+
+    failWrites(null);
+    await change(setFirstAmount(175));
+    expect(await service.waitForSave(file.path)).toBe(true);
+    expect(read()).not.toContain('Rent');
+    expect(read()).toContain('| 175 |');
+    logError.mockRestore();
   });
 });

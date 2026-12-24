@@ -106,12 +106,12 @@ describe('budget file service', () => {
   });
 
   it('creates a month-scoped budget template without opening a markdown leaf', async () => {
-    const createSpy = vi.fn(async (path: string, _content: string) => ({
+    const createSpy = vi.fn(async (path: string, _content: string) => (({
       ...makeFile(path, 1),
       path,
       name: path,
       basename: path.replace(/\.md$/i, '')
-    } as unknown as TFile));
+    })));
 
     const app = createApp([], createSpy);
     const openLinkTextSpy = vi.spyOn(app.workspace, 'openLinkText');

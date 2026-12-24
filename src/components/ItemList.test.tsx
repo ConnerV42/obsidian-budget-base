@@ -257,7 +257,7 @@ describe('ItemList account cell', () => {
 
     fireEvent.click(account);
     expect(container.querySelector('input')).toBeNull();
-    expect((screen.getByRole('button', { name: 'Account' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Account' }).disabled).toBe(true);
   });
 });
 
@@ -561,13 +561,13 @@ describe('ItemList drag', () => {
       const name = rows()[index].querySelector<HTMLElement>('.budget-item-name')!;
       fireEvent.pointerDown(name, at(from));
       fireEvent.pointerMove(document, at(to));
-      wait(ms);
+      void wait(ms);
       fireEvent.pointerUp(document, at(to));
       fireEvent.click(name);
     };
 
     drag(0, 20, 65, 0);
-    wait(100);
+    void wait(100);
     drag(2, 100, 145, 250);
 
     expect(spies.onReorderItem.mock.calls).toEqual([[0, 1], [2, 3]]);
@@ -579,16 +579,16 @@ describe('ItemList drag', () => {
 
     fireEvent.pointerDown(rows()[1], at(60, 'touch'));
     fireEvent.pointerMove(document, at(90, 'touch'));
-    wait(400);
+    void wait(400);
     fireEvent.pointerMove(document, at(160, 'touch'));
     expect(container.querySelector('.dragging')).toBeNull();
     fireEvent.pointerUp(document, at(160, 'touch'));
     expect(spies.onReorderItem).not.toHaveBeenCalled();
 
     fireEvent.pointerDown(rows()[1], at(60, 'touch'));
-    wait(60);
+    void wait(60);
     expect(nameOf(container.querySelector('.row-pressed'))).toBe('Savings');
-    wait(300);
+    void wait(300);
     expect(nameOf(container.querySelector('.dragging'))).toBe('Savings');
     fireEvent.pointerMove(document, at(20, 'touch'));
     fireEvent.pointerUp(document, at(20, 'touch'));
@@ -613,7 +613,7 @@ describe('ItemList drag', () => {
     const { rows, spies, container } = renderRows();
 
     fireEvent.pointerDown(rows()[0], at(20, 'touch'));
-    wait(350);
+    void wait(350);
     fireEvent.pointerMove(document, at(140, 'touch'));
     fireEvent.pointerDown(rows()[3], { ...at(150, 'touch'), pointerId: 2, isPrimary: false });
     fireEvent.pointerUp(document, at(140, 'touch'));
@@ -709,7 +709,7 @@ describe('ItemList add card', () => {
 
     fireEvent.click(button('New account'));
     typeInto(field('New account'), 'checking');
-    act(() => field('New account').blur());
+    void act(() => field('New account').blur());
     expect(selected('Account')).toEqual(['Checking']);
 
     // Typed text that was not confirmed is used too.
@@ -797,9 +797,9 @@ describe('ItemList bills', () => {
   ];
   const cell = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
   const commit = (label: string, value: string) => {
-    act(() => cell(label).focus());
+    void act(() => cell(label).focus());
     fireEvent.input(cell(label), { target: { value } });
-    act(() => cell(label).blur());
+    void act(() => cell(label).blur());
   };
   const amountOf = (row: HTMLElement) => row.querySelector('.budget-item-amount')?.textContent;
 
@@ -836,7 +836,7 @@ describe('ItemList bills', () => {
     const { rows } = renderList({ initialItems: WITH_BILLS });
     fireEvent.click(screen.getByRole('button', { name: 'Bills in Yearly Stuff' }));
     const input = cell('Amount of Trash');
-    act(() => input.focus());
+    void act(() => input.focus());
     fireEvent.input(input, { target: { value: '999' } });
     fireEvent.keyDown(input, { key: 'Escape' });
 
@@ -863,13 +863,13 @@ describe('ItemList bills', () => {
     expect(document.activeElement).toBe(name);
     fireEvent.input(name, { target: { value: 'Membership' } });
     const amount = cell('Amount of new bill');
-    act(() => amount.focus());
+    void act(() => amount.focus());
     // The new row becomes a saved row without losing the focus.
     expect(document.activeElement).toBe(cell('Amount of Membership'));
     expect(cell('Amount of Membership')).toBe(amount);
 
     fireEvent.input(amount, { target: { value: '120' } });
-    act(() => amount.blur());
+    void act(() => amount.blur());
     expect(amountOf(rows()[ITEMS.length])).toBe('$10');
   });
 

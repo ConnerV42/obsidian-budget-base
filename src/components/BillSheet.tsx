@@ -67,7 +67,7 @@ function CellInput({ label, value, className, placeholder, disabled, autoFocus, 
       value={draft ?? value}
       enterKeyHint="done"
       autoComplete="off"
-      spellCheck={false}
+      spellcheck={false}
       onFocus={(e) => {
         cancelledRef.current = false;
         (e.target as HTMLInputElement).select();

@@ -2,16 +2,17 @@
 
 📊 Zero-based budgeting inside Obsidian. Markdown underneath, rich UI on top.
 
-![Obsidian](https://img.shields.io/badge/Obsidian-v1.0+-7c3aed)
+![Obsidian](https://img.shields.io/badge/Obsidian-v1.13+-7c3aed)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 ## Features
 
-- **Visual Dashboard** — See your entire budget at a glance with progress bars and pie charts
-- **Inline Editing** — Click any amount to edit it directly
-- **Category Organization** — Group expenses into collapsible sections with drag-and-drop reordering
-- **Markdown-First** — Your data stays in plain markdown files you own
-- **Tag-Based Coloring** — Visual distinction for savings (vault), investments (roth/taxable), bills, subscriptions, and discretionary spending
+- **Dashboard** — Gross pay, tax, take-home and what is left, with one list of items and a donut chart by tag or account
+- **Inline editing** — Click a value to change it, drag a row to move it, and undo any change
+- **Smoothed bills** — Yearly and quarterly bills become one monthly amount
+- **Markdown-first** — Each budget is one plain Markdown note that you own
+- **Phone and computer** — The same dashboard in Obsidian mobile
+- **Commands, links and CLI** — Open or change a budget from the command palette, a home screen shortcut, or the terminal
 
 ## Installation
 
@@ -26,7 +27,7 @@
 ### From Source (Local Development)
 
 **Prerequisites:**
-- Node.js 18+ (`brew install node` or use nvm)
+- Node.js 20.19+ (`brew install node` or use nvm)
 - Your Obsidian vault path (find via Obsidian → Settings → About → scroll down)
 
 **Setup:**
@@ -235,17 +236,18 @@ Notes with `compensation.version` 1 or 2 (or no version) applied the tax percent
 - **Smooth out yearly and quarterly bills** — Click "+ Add item", then **Smooth out bills** and **Add bills**. Enter the full amount of each bill and how often it is due; the item amount becomes the monthly total. Click the arrow to open or close the list
 - **Sort items** — Click a column header (Item, Account, Amount), or use the pane menu (`...`)
 - **Delete items** — Hover and click the × button
-- **Reorder items** — Drag by the ⋮⋮ handle
+- **Reorder items** — Drag the row; on a phone, hold it or use the ⋮⋮ handle of the selected row
 - **Undo** — Use the bar that names the change, `Cmd/Ctrl+Z` and `Cmd/Ctrl+Shift+Z`, or the pane menu (`...`). Undo covers the changes since Obsidian started, until something else changes the note
 - **Open chart on mobile** — Tap the ring button beside the amount left, at the top, to switch between the list and the chart
 - **See the chart by account** — Click **Account** above the chart. Click a line in either view to see its items
 - **Rename or recolor a tag** — Click the pencil or the color square on its line in the chart
-- **Open source note** — Open the dashboard pane menu (`...`) and choose **Open budget source note**
+- **Switch to the Markdown and back** — Click the note icon in the header of the dashboard, and the wallet icon in the header of the note
 - **Create next month** — Open the dashboard pane menu (`...`) and choose **Create next month budget**
 
 ### Rendering Safety Notes
 
 - BudgetBase uses a dedicated custom workspace view (`budgetbase-dashboard`) registered with Obsidian's `registerView` API.
+- Obsidian has no setting that gives one kind of note its own view, so the plugin wraps `WorkspaceLeaf.setViewState` to open a budget in the dashboard. If that ever stops working, the plugin opens the dashboard right after the note.
 - Dashboard rendering no longer depends on Markdown preview DOM internals.
 - Markdown remains the source of truth; the dashboard parses and writes the same `.md` budget file content.
 - Use the dashboard pane menu (`...`) action **Open budget source note** to jump to the raw Markdown note.
@@ -259,7 +261,7 @@ When BudgetBase detects external file divergence while you have local edits, it 
 - **Retry Local** — Attempt to write your local pending snapshot only if remote still matches the conflict checkpoint.
 - **Open Diff** — Expand an inline inspect view with local pending vs remote current snapshots.
 
-Conflict state is persisted by file path, including your pending local snapshot. If Obsidian reloads/restarts before you resolve, the conflict banner and recovery actions are restored.
+Conflict state is persisted by file path, including your pending local snapshot. It is kept on the device where the edit was made and is not synced. If Obsidian reloads/restarts before you resolve, the conflict banner and recovery actions are restored.
 
 ### YAML Safety Notes
 
@@ -270,14 +272,42 @@ Conflict state is persisted by file path, including your pending local snapshot.
 
 Access via Settings → BudgetBase:
 
-- **Default gross** — Pre-fill when creating new budgets
-- **Mobile UI scale** — Text and row size on phones and tablets; a pinch in the dashboard changes it too
-- **Default categories** — Template for new budget files
+- **Dashboard size** — Text and row size on phones and tablets; a pinch in the dashboard changes it too. Each device keeps its own size
+- **Gross pay** — A new budget starts with this amount
+- **Categories** — A new budget gets one item for each category
 
 ## Commands
 
 - **Create new budget** — Generate a budget file for the current month
-- **Open budget dashboard** — Jump to your most recent budget file
+- **Open budget dashboard** — Open the budget of this month, or the newest one
+- **Switch between dashboard and source note**
+- **Add item**, **Create next month budget**, **Undo last change**, **Redo last change**
+- **Sort items by** amount, tag, name or account
+
+The last three lines appear only while a budget is open. Every command can have a hotkey, and on a phone it can be the pull-down action or a toolbar button.
+
+## Links
+
+| Link | Opens |
+| --- | --- |
+| `obsidian://budgetbase` | The budget of this month |
+| `obsidian://budgetbase?month=2026-02` | The budget of that month |
+| `obsidian://budgetbase?add` | The budget of this month, with the card for a new item |
+
+On an iPhone, make a shortcut with the action **Open URLs** and add it to the home screen.
+
+## Command line
+
+With the [Obsidian CLI](https://help.obsidian.md/cli), scripts and AI assistants can use the plugin and do not have to edit the note. A change can be undone in the dashboard.
+
+```bash
+obsidian budgetbase:show month=2026-02
+obsidian budgetbase:add name=Trash amount=20 tag=Bill account=Checking
+obsidian budgetbase:set item=Trash amount=25
+obsidian budgetbase:set item="Smoothed Bills" bill=Insurance amount=600 every="6 months" due=Mar
+```
+
+Without `month=` the commands use the current month. The output is JSON, or a line that starts with `Error:`.
 
 ## Development
 
@@ -291,15 +321,22 @@ npm run dev
 # Production build
 npm run build
 
-# Run tests
+# Tests, Obsidian's plugin checker, and types
 npm test
+npm run lint
+npm run typecheck
+
+# Try the build in a second Obsidian with made-up budgets (macOS)
+make bench-test
+
+# Check, build, copy to your vault, reload, wait for Sync
+make ship
 ```
 
 ### Tech Stack
 
 - **[Preact](https://preactjs.com/)** — 3KB React alternative
-- **[Visx](https://airbnb.io/visx/)** — Low-level visualization primitives
-- **[esbuild](https://esbuild.github.io/)** — Fast bundler (~70KB output)
+- **[esbuild](https://esbuild.github.io/)** — Fast bundler
 
 ## Release Notes
 

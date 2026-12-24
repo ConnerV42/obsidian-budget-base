@@ -1,4 +1,4 @@
-# Budget Flow Plugin - Makefile
+# BudgetBase - Makefile
 # Set VAULT to your Obsidian vault path
 
 VAULT_PATH_FILE ?= .vault-path
@@ -12,7 +12,7 @@ endif
 
 PLUGIN_DIR := $(VAULT)/.obsidian/plugins/$(PLUGIN_ID)
 
-.PHONY: build deploy verify-deploy release-mobile-ready diagnose-mobile-stale dev clean test
+.PHONY: build deploy verify-deploy ship bench-start bench-stop bench-test release-mobile-ready diagnose-mobile-stale dev clean test install setup
 
 # Build production bundle
 build:
@@ -30,6 +30,24 @@ deploy: build
 # Verify that deployed plugin files match local build outputs
 verify-deploy:
 	npm run verify:deploy
+
+# Check, build, copy to the vault, reload, wait for Obsidian Sync.
+# make ship ARGS=--bump raises the version; ARGS=--dry-run only prints the steps.
+ship:
+	node scripts/ship.mjs $(ARGS)
+
+# A second Obsidian with made-up budgets, apart from your vault. All commands:
+# node scripts/bench/bench.mjs
+bench-start:
+	node scripts/bench/bench.mjs start $(ARGS)
+
+bench-stop:
+	node scripts/bench/bench.mjs stop
+
+# All checks, or some of them: make bench-test ARGS="open save"
+bench-test:
+	node scripts/bench/bench.mjs reset
+	node scripts/bench/bench.mjs test $(ARGS)
 
 # Mobile-safe release flow: bump version + deploy + verify
 release-mobile-ready:
