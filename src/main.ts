@@ -279,7 +279,7 @@ export default class BudgetFlowPlugin extends Plugin {
   private registerCli() {
     if (!Platform.isDesktopApp) return;
 
-    const month = { value: '<YYYY-MM>', description: 'The month of the budget. The current month when left out' };
+    const month = { value: '<YYYY-MM>', description: 'The month of the budget. The budget with the next payday when left out' };
     const add = (
       command: string,
       description: string,
@@ -327,10 +327,11 @@ export default class BudgetFlowPlugin extends Plugin {
   }
 
   private async readBudgetForCli(params: CliParams): Promise<{ file: TFile; data: BudgetData }> {
-    const month = params.month ?? this.budgetFileService.getCurrentMonth();
-    const file = this.budgetFileService.findBudgetFileForMonth(month);
+    const file = params.month
+      ? this.budgetFileService.findBudgetFileForMonth(params.month)
+      : await this.budgetFileService.findCurrentBudgetFile();
     const data = file && await this.resolveLatestBudgetSnapshotForFile(file);
-    if (!data) throw new CliError(`No budget for ${month}.`);
+    if (!data) throw new CliError(params.month ? `No budget for ${params.month}.` : 'No budget found.');
     return { file, data };
   }
 
@@ -346,7 +347,7 @@ export default class BudgetFlowPlugin extends Plugin {
     return { month, item: describeItem(item), left };
   }
 
-  /** `obsidian://budgetbase` opens the budget of this month, `?month=` another one, and `?add` the add card. */
+  /** `obsidian://budgetbase` opens the budget in use, `?month=` the one of a month, and `?add` the add card. */
   private async openLink(params: ObsidianProtocolData) {
     const file = params.month
       ? this.budgetFileService.findBudgetFileForMonth(params.month)

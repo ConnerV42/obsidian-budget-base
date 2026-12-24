@@ -130,6 +130,7 @@ compensation:
 - Do not call `detachLeavesOfType` in `onunload`: dashboards stay open over an update.
 - `data.json` is shared by Sync and holds only `settings`. Never put state of one device in it. Its old `mobileUiScale` stays there on purpose, for a device that updates later.
 - Dashboard commands use `checkCallback` and show only for an active dashboard. No default hotkeys.
+- The current budget (link, wallet button, `open-budget-view`, CLI without `month`) is the one with the next `paycheckDate`, through that day; without a date a budget ends with its month. After the last payday it is the last budget. Only file names that start with their month count, so a budget for one event is never picked. This only reads dates; budgets still do not read each other.
 - In a link, the key `action` is the name of the link itself. Use other keys (`month`, `add`).
 - CLI commands run on desktop only, go through `updateBudgetFile`, answer with JSON, or with a line that starts with `Error:`.
 - `minAppVersion` is the lowest version that has every API in use. `npm run lint` checks it.

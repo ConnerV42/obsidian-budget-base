@@ -229,3 +229,55 @@ describe('budget file service', () => {
     expect(service.findFileByPath('finance/2026-04-budget.md')).toBeNull();
   });
 });
+
+describe('the budget in use today', () => {
+  interface Note { path: string; month: string; paycheckDate?: string; mtime?: number }
+
+  const findOn = async (day: string, notes: Note[]) => {
+    const files = notes.map(({ path, mtime }) => makeFile(path, mtime ?? 100));
+    const app = createApp(files);
+    Object.assign(app, {
+      metadataCache: {
+        getFileCache: (file: TFile) => {
+          const { month, paycheckDate } = notes[files.indexOf(file)];
+          return { frontmatter: { type: 'budget', month, ...(paycheckDate ? { paycheckDate } : {}) } };
+        }
+      }
+    });
+    const service = new BudgetFileService(app, async () => true, () => new Date(`${day}T12:00:00`));
+    return {
+      current: (await service.findCurrentBudgetFile())?.basename,
+      forMonth: (month: string) => service.findBudgetFileForMonth(month)?.basename
+    };
+  };
+
+  const MONTHLY: Note[] = [
+    { path: 'budget/2026-04-budget.md', month: '2026-04', paycheckDate: '2026-04-15' },
+    { path: 'budget/2026-02-budget.md', month: '2026-02', paycheckDate: '2026-02-13', mtime: 900 },
+    { path: 'budget/2026-03-budget.md', month: '2026-03', paycheckDate: '2026-03-15' }
+  ];
+
+  it.each([
+    ['2026-03-01', '2026-03-budget'],
+    ['2026-03-15', '2026-03-budget'],
+    ['2026-03-16', '2026-04-budget'],
+    ['2026-03-31', '2026-04-budget'],
+    ['2026-05-20', '2026-04-budget']
+  ])('on %s it is %s', async (day, expected) => {
+    expect((await findOn(day, MONTHLY)).current).toBe(expected);
+  });
+
+  it('goes by the calendar month for budgets without a payday', async () => {
+    const notes = MONTHLY.map(({ path, month }) => ({ path, month }));
+    expect((await findOn('2026-03-01', notes)).current).toBe('2026-03-budget');
+    expect((await findOn('2026-03-31', notes)).current).toBe('2026-03-budget');
+    expect((await findOn('2026-04-01', notes)).current).toBe('2026-04-budget');
+  });
+
+  it('does not take a budget for one event as the monthly one', async () => {
+    const notes = [...MONTHLY, { path: 'budget/party-budget.md', month: '2026-03', paycheckDate: '2026-03-28', mtime: 999 }];
+    const { current, forMonth } = await findOn('2026-03-20', notes);
+    expect(current).toBe('2026-04-budget');
+    expect(forMonth('2026-03')).toBe('2026-03-budget');
+  });
+});

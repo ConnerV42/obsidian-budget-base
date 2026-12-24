@@ -1,7 +1,7 @@
 {
   "id": "budgetbase",
   "name": "BudgetBase",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "minAppVersion": "1.13.1",
   "description": "Budget allocation tracking with rich visuals. Markdown underneath, beautiful UI on top.",
   "author": "Conner Verret",

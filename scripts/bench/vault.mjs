@@ -1,5 +1,5 @@
 // The bench vault: made-up budgets with round numbers. Months are counted from today,
-// because the plugin opens the budget of the current month.
+// because the plugin opens the budget that is in use today.
 import fs from 'node:fs';
 import path from 'node:path';
 

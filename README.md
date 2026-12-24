@@ -279,7 +279,7 @@ Access via Settings → BudgetBase:
 ## Commands
 
 - **Create new budget** — Generate a budget file for the current month
-- **Open budget dashboard** — Open the budget of this month, or the newest one
+- **Open budget dashboard** — Open the budget you are in now
 - **Switch between dashboard and source note**
 - **Add item**, **Create next month budget**, **Undo last change**, **Redo last change**
 - **Sort items by** amount, tag, name or account
@@ -290,9 +290,11 @@ The last three lines appear only while a budget is open. Every command can have 
 
 | Link | Opens |
 | --- | --- |
-| `obsidian://budgetbase` | The budget of this month |
+| `obsidian://budgetbase` | The budget you are in now |
 | `obsidian://budgetbase?month=2026-02` | The budget of that month |
-| `obsidian://budgetbase?add` | The budget of this month, with the card for a new item |
+| `obsidian://budgetbase?add` | The budget you are in now, with the card for a new item |
+
+The budget you are in now is the one whose payday comes next. It stays open through its payday, and the next budget takes over the day after. A budget without a paycheck date ends with its month. Only notes whose file name starts with their month count, like `2026-02-budget`.
 
 On an iPhone, make a shortcut with the action **Open URLs** and add it to the home screen.
 
@@ -307,7 +309,7 @@ obsidian budgetbase:set item=Trash amount=25
 obsidian budgetbase:set item="Smoothed Bills" bill=Insurance amount=600 every="6 months" due=Mar
 ```
 
-Without `month=` the commands use the current month. The output is JSON, or a line that starts with `Error:`.
+Without `month=` the commands use the budget you are in now. The output is JSON, or a line that starts with `Error:`.
 
 ## Development
 

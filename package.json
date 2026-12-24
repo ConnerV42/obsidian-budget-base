@@ -1,6 +1,6 @@
 {
   "name": "obsidian-budgetbase",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "description": "Budget allocation tracking for Obsidian - markdown underneath, rich UI on top",
   "main": "main.js",
   "scripts": {

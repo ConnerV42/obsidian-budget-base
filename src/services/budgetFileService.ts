@@ -14,6 +14,16 @@ interface YearMonthToken {
   month: number;
 }
 
+interface IndexedBudget {
+  file: TFile;
+  month: string;
+  /** The day this budget ends: its payday, or the last of the month when it has none. */
+  closingDay: string;
+  /** Named after its month, like `2026-03-budget`. A budget for one event is not. */
+  isMonthly: boolean;
+}
+
+const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const YEAR_MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const YEAR_MONTH_FROM_FILENAME_PATTERN = /(\d{4})-(0[1-9]|1[0-2])/;
 
@@ -38,19 +48,42 @@ export class BudgetFileService {
     return null;
   }
 
-  /** The budget of one month, `YYYY-MM`. The newest one when a month has more. */
+  /** The budget of one month, `YYYY-MM`. When a month has more: the monthly one, then the newest. */
   findBudgetFileForMonth(month: string): TFile | null {
-    const files = this.app.vault.getMarkdownFiles()
-      .filter((file) => {
-        const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
-        return frontmatter?.type === 'budget' && String(frontmatter.month) === month;
-      })
-      .sort((a, b) => b.stat.mtime - a.stat.mtime);
-    return files[0] ?? null;
+    const budgets = this.getIndexedBudgets().filter((budget) => budget.month === month);
+    return (budgets.find(({ isMonthly }) => isMonthly) ?? budgets[0])?.file ?? null;
   }
 
+  /**
+   * The budget that is in use today: the one whose payday comes next. A budget stays current
+   * through its payday, because that is the day it is closed. When all paydays are over, the
+   * last budget is current until there is a next one.
+   */
   async findCurrentBudgetFile(): Promise<TFile | null> {
-    return this.findBudgetFileForMonth(this.getCurrentMonth()) ?? this.findMostRelevantBudgetFile();
+    const today = this.getToday();
+    const budgets = this.getIndexedBudgets()
+      .filter(({ isMonthly }) => isMonthly)
+      .sort((a, b) => a.closingDay.localeCompare(b.closingDay));
+    const current = budgets.find(({ closingDay }) => closingDay >= today) ?? budgets[budgets.length - 1];
+    return current?.file ?? this.findMostRelevantBudgetFile();
+  }
+
+  /** All budgets that Obsidian has indexed, the last changed one first. */
+  private getIndexedBudgets(): IndexedBudget[] {
+    return this.app.vault.getMarkdownFiles()
+      .sort((a, b) => b.stat.mtime - a.stat.mtime)
+      .flatMap((file) => {
+        const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+        const month = String(frontmatter?.month);
+        if (frontmatter?.type !== 'budget' || !YEAR_MONTH_PATTERN.test(month)) return [];
+        const paycheckDate = String(frontmatter.paycheckDate);
+        return [{
+          file,
+          month,
+          closingDay: ISO_DATE_PATTERN.test(paycheckDate) ? paycheckDate : `${month}-31`,
+          isMonthly: file.basename.startsWith(month)
+        }];
+      });
   }
 
   async createNewBudgetFile(settings: NewBudgetTemplateSettings): Promise<TFile> {
@@ -83,9 +116,15 @@ export class BudgetFileService {
     return this.app.vault.create(filePath, content);
   }
 
-  getCurrentMonth(): string {
+  private getCurrentMonth(): string {
+    return this.getToday().slice(0, 7);
+  }
+
+  /** `YYYY-MM-DD` in the time zone of the device. */
+  private getToday(): string {
     const date = this.now();
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   }
 
   private buildTemplate(month: string, settings: NewBudgetTemplateSettings): string {
